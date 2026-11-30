@@ -55,6 +55,10 @@ AIエージェントへ作業ごとの期待を伝えるCodexのスキルを管�
 
 実際の `~/.codex/skills` への同期手順は、それぞれの利用環境に合わせて決定します。
 
+## Evaluation snapshots
+
+Keep archived skill snapshots available for replay. If Codex discovers an evaluation snapshot through a linked knowledge directory, disable that exact file by path in the local Codex configuration. Use `[[skills.config]]` with the path reported by `skills/list` and `enabled = false`. Verify that the active skill remains enabled, especially when its name matches the archived copy. Keep snapshot paths in local configuration.
+
 ## Local Work Memory
 
 `codex-recall-work` と `codex-learn-from-work` は標準のAgent Skillsとして配置します。私的な記録は共有リポジトリへ含めず、ローカルに配置したskillの `references/library` を知識置き場へ接続します。ユーザーのskill探索先からローカルskillへリンクし、本文の読み込みは通常のskill選択に任せます。具体的な記録・検証assetは用途ごとの索引から参照し、全件を起動時に読み込ませません。

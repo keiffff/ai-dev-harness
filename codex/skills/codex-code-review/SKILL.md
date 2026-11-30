@@ -57,6 +57,8 @@ For a consequential repo-local change, use one bounded `codex-doubt-review` cycl
 
 ## Copyable Review Output
 
+When a decision tree carries the comparison, introduce the choices in its branches. Keep any distinct feasible option, decision-relevant constraint, trade-off, or source link from a comparison table near the relevant branch before omitting the table. Keep a separate table if it adds a comparison the tree does not convey. The recommendation should state the chosen path and next action briefly.
+
 Build each comment from the established finding or the user's accepted plain explanation, rather than reconstructing it from implementation names:
 
 1. Lead with a short conclusion that identifies the change, whether its approach is appropriate and what must happen next. Then give required corrections and decisions separately. Include an alternative and its trade-off where it changes a correction or decision; do not print the full candidate comparison.
