@@ -152,6 +152,42 @@ class ReplayTests(unittest.TestCase):
             self.assertFalse(result['pass'])
             self.assertEqual(result['native_usage'], [])
 
+    def test_rendered_review_is_delivered_without_actor_rewrite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'request.txt').write_text('Review the change.')
+            (root / 'scope.txt').write_text('Save the rendered review.')
+            (root / 'seed.jsonl').write_text(json.dumps({'type': 'session_meta', 'payload': {'id': 'sample'}}))
+            (root / 'rubric.json').write_text('{}')
+            (root / 'skills/sample').mkdir(parents=True)
+            (root / 'skills/sample/SKILL.md').write_text('sample')
+            case = root / 'case.json'
+            write(case, {'id': 'sample', 'request_file': 'request.txt', 'scope_file': 'scope.txt',
+                'seed_file': 'seed.jsonl', 'rubric_file': 'rubric.json', 'session_id': 'sample',
+                'model': 'sample', 'reasoning': 'sample', 'rendered_output': 'review.md'})
+            stub = root / 'codex-stub'
+            rendered = '## Review\n\nVerified judgment.\n'
+            for produce in (True, False):
+                with self.subTest(produce=produce):
+                    stub.write_text(
+                        '#!' + sys.executable + '\nimport sys\nfrom pathlib import Path\n'
+                        'sys.stdin.read()\n'
+                        'Path(sys.argv[sys.argv.index("-o") + 1]).write_text("Unverified addition.")\n'
+                        + (f'Path("review.md").write_text({rendered!r})\n' if produce else '')
+                    )
+                    stub.chmod(0o700)
+                    run = replay.run_case(case, root / 'skills', root / 'results', stub, 'delivery')
+                    result = replay.read_json(run / 'result.json')
+                    self.assertEqual((run / 'actor-answer.txt').read_text(), 'Unverified addition.')
+                    if produce:
+                        self.assertEqual(result['execution_status'], 'completed')
+                        self.assertEqual((run / 'answer.txt').read_bytes(), rendered.encode())
+                        self.assertEqual(result['artifacts']['answer.txt'],
+                                         result['artifacts']['project/review.md'])
+                    else:
+                        self.assertEqual(result['execution_status'], 'answer_missing')
+                        self.assertFalse((run / 'answer.txt').exists())
+
     def seed_suite(self, root):
         plan = []
         for name in ('one', 'two'):

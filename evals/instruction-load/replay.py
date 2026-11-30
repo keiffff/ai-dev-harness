@@ -114,6 +114,17 @@ def run_case(case_file, skills_root, output_dir, codex_bin, label, harness_root=
     context = terminology_context(terminology)
     if context:
         scope += '\n\n' + context
+    rendered_output = case.get('rendered_output')
+    answer_path = run / 'answer.txt'
+    actor_answer = answer_path
+    if rendered_output is not None:
+        relative = Path(rendered_output)
+        if relative.is_absolute() or '..' in relative.parts or relative.suffix != '.md':
+            raise ValueError('Rendered output must be a project-relative Markdown path')
+        target = project / relative
+        if not target.resolve().is_relative_to(project) or target.exists() or target.is_symlink():
+            raise ValueError('Rendered output must be created by this run inside the project')
+        actor_answer = run / 'actor-answer.txt'
     initial = hashes(project)
     harness_files = {}
     hook_config = []
@@ -185,6 +196,7 @@ def run_case(case_file, skills_root, output_dir, codex_bin, label, harness_root=
                 'submitted_prompts_sha256': digest(base/case['submitted_prompts_file']) if case.get('submitted_prompts_file') else None,
                 'claude_cli': str(claude_cli) if claude_cli else None,
                 'reasoning': case['reasoning'], 'rubric_sent_to_actor': False,
+                'rendered_output': rendered_output,
                 'runner_sha256': digest(Path(__file__)),
                 'harness_revision': subprocess.check_output(
                     ['git', 'rev-parse', 'HEAD'], cwd=Path(__file__).resolve().parents[2], text=True).strip()}
@@ -194,7 +206,7 @@ def run_case(case_file, skills_root, output_dir, codex_bin, label, harness_root=
                '-c', 'skills.config=[' + ','.join(disabled) + ']',
                '-c', 'developer_instructions=' + json.dumps(scope),
                '--approve-for-me', '--skip-git-repo-check', '-C', str(project), '--add-dir', str(run),
-               '--json', '-o', str(run / 'answer.txt'), '-']
+               '--json', '-o', str(actor_answer), '-']
     if vetted_hooks:
         command.insert(1, '--dangerously-bypass-hook-trust')
     command[2:2] = hook_config
@@ -214,7 +226,10 @@ def run_case(case_file, skills_root, output_dir, codex_bin, label, harness_root=
             timing.flush()
         actor.stdout.close()
         actor.wait()
-    answer = (run / 'answer.txt').read_text() if (run / 'answer.txt').is_file() else ''
+    if rendered_output is not None and actor.returncode == 0:
+        if target.resolve().is_relative_to(project) and target.is_file():
+            shutil.copyfile(target, answer_path)
+    answer = answer_path.read_text() if answer_path.is_file() else ''
     result = {'process_exit': actor.returncode, 'seconds': time.perf_counter() - began,
               'execution_status': 'native_error' if actor.returncode else 'completed' if answer.strip() else 'answer_missing',
               'answer_present': bool(answer.strip()), 'pass': None,
@@ -341,7 +356,7 @@ def compare(before, after, before_assessment, after_assessment, rubric_file):
                 'rubric_sha256', 'initial_files', 'model', 'reasoning'):
         if left[key] != right[key]:
             raise ValueError('Incomparable conditions: ' + key)
-    for key in ('history_delivery', 'actor_input_sha256', 'claude_cli', 'submitted_prompts_sha256'):
+    for key in ('history_delivery', 'actor_input_sha256', 'claude_cli', 'submitted_prompts_sha256', 'rendered_output'):
         if left.get(key) != right.get(key):
             raise ValueError('Incomparable conditions: ' + key)
     if left['rubric_sha256'] != digest(rubric_file):
