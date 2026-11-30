@@ -67,4 +67,14 @@ Build each comment from the established finding or the user's accepted plain exp
 
 Put the complete review directly in this chat as rendered Markdown, without an outer code fence. For a substantive review use the execution record's output directly, without a second model rewrite. Do not substitute a summary, a file link or a separate app panel for the complete chat body. Private execution records are not the deliverable. Supply a fenced copy only when the user explicitly requests copyable source. Inline comments and review cards are supplementary. Review judgment does not authorize posting.
 
+### Draft individual comments on request
+
+When the user asks to collect or rewrite comments, work from the findings and decisions already established in the conversation. Give each independently actionable issue one comment and put its verified diff location outside the copy. Use `[MUST]` for a correction required in this PR and `[IMO]` for a recommendation the author can consider. Use `[nits]` for a minor point when requested. Apply the usual GitHub copy fence or Slack format for the destination.
+
+- Open with the conditions that matter and what happens to the affected user. Add the cause and reproduction steps only where they help the author find or reproduce the issue. Use a short Mermaid sequence diagram when the order of distinct operations explains a race. Keep details shown in the diagram out of the surrounding explanation. Use the product's terms and give technical identifiers their role when needed.
+- State what behavior needs to change and why. Offer a concrete way to reach that result when useful, phrased as a request to consider it. Leave implementation choices to the author where the evidence supports more than one. Avoid formulaic hedges, inventories of unperformed checks, and closings that simply hand the decision back. State only supported claims and keep any validation detail that the author needs to act.
+- Link an existing comment when it explains a shared issue, then state the action this PR needs. For an approach question, ask what you want the recipient to decide first and add the reason and the condition that changes the answer.
+
+Use `claude-writing` to compose the author-facing copy. Supply the original request, the agreed findings, the evidence, and what the recipient already knows. Have the writer check the final copy against those inputs before delivery, including the trigger, consequence, requested action, and avoidable repetition. Present the checked copy unchanged.
+
 For OpenSpec-governed work, also identify missing, spec-external, insufficiently tested or unverified behavior against the accepted artifacts. Apply any repository-required sidecar review and reconcile its findings.
