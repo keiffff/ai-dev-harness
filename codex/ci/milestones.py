@@ -13,6 +13,9 @@ def schema(db):
         CREATE TABLE IF NOT EXISTS deployment_watches (
             repo TEXT, number INTEGER, sha TEXT NOT NULL, merged_at TEXT NOT NULL,
             PRIMARY KEY(repo,number));
+        CREATE TABLE IF NOT EXISTS deployment_author_cursors (
+            repo TEXT, author TEXT, updated_at TEXT NOT NULL,
+            PRIMARY KEY(repo,author));
         CREATE TABLE IF NOT EXISTS deployment_jobs (
             repo TEXT, job INTEGER, sha TEXT, completed_at TEXT NOT NULL,
             PRIMARY KEY(repo,job));
@@ -39,6 +42,15 @@ def save_notice(db, repo, number, sha, kind, **data):
     ).rowcount
 
 
+def watch_deployment(db, repo, number, sha, merged_at):
+    delivered = db.execute('SELECT 1 FROM deliveries WHERE repo=? COLLATE NOCASE AND number=? AND event_key=?',
+                           (repo, number, f'deployment_complete:{sha}')).fetchone()
+    if not delivered:
+        db.execute('INSERT INTO deployment_watches SELECT ?,?,?,? WHERE NOT EXISTS ('
+                   'SELECT 1 FROM deployment_watches WHERE repo=? COLLATE NOCASE AND number=?)',
+                   (repo, number, sha, merged_at, repo, number))
+
+
 def observe_pr(db, binding, pr, config):
     repo, number = binding['repo'], binding['number']
     sha = pr.get('headRefOid', '')
@@ -48,11 +60,47 @@ def observe_pr(db, binding, pr, config):
     if cfg and pr['state'] == 'MERGED' and pr.get('baseRefName') == cfg['branch']:
         merged = (pr.get('mergeCommit') or {}).get('oid', '')
         if SHA.fullmatch(merged) and pr.get('mergedAt'):
-            db.execute(
-                'INSERT OR IGNORE INTO deployment_watches VALUES (?,?,?,?)',
-                (repo, number, merged, pr['mergedAt']),
-            )
+            watch_deployment(db, repo, number, merged, pr['mergedAt'])
     return 0
+
+
+def collect_author_prs(ci, root, config):
+    for repo, cfg in config.items():
+        author = cfg.get('author', '').lower()
+        if not author:
+            continue
+        since = cfg['author_since']
+        with ci.database(root) as db:
+            cursor = db.execute('SELECT updated_at FROM deployment_author_cursors WHERE repo=? AND author=?',
+                                (repo, author)).fetchone()
+        cutoff = max(since, cursor['updated_at']) if cursor else since
+        newest = cutoff
+        matches = []
+        page = 1
+        branch = quote(cfg['branch'], safe='')
+        while True:
+            pulls = ci.gh('api', f'repos/{repo}/pulls?state=closed&base={branch}'
+                          f'&sort=updated&direction=desc&per_page=100&page={page}')
+            for pr in pulls:
+                updated = pr['updated_at']
+                if updated < cutoff:
+                    break
+                newest = max(newest, updated)
+                merged_at = pr.get('merged_at') or ''
+                sha = pr.get('merge_commit_sha') or ''
+                login = (pr.get('user') or {}).get('login', '').lower()
+                if login == author and merged_at >= since and SHA.fullmatch(sha):
+                    matches.append((pr['number'], sha, merged_at))
+            if len(pulls) < 100 or pulls[-1]['updated_at'] < cutoff:
+                break
+            page += 1
+        with ci.database(root) as db:
+            for number, sha, merged_at in matches:
+                binding = db.execute('SELECT repo FROM bindings WHERE repo=? COLLATE NOCASE AND number=?',
+                                     (repo, number)).fetchone()
+                watch_deployment(db, binding['repo'] if binding else repo, number, sha, merged_at)
+            db.execute('INSERT INTO deployment_author_cursors VALUES (?,?,?) ON CONFLICT(repo,author) '
+                       'DO UPDATE SET updated_at=MAX(updated_at,excluded.updated_at)', (repo, author, newest))
 
 
 def deployment_evidence(ci, db, repo, cfg, since):
@@ -85,6 +133,7 @@ def deployment_evidence(ci, db, repo, cfg, since):
 
 def collect_deployments(ci, root, config):
     accepted = 0
+    collect_author_prs(ci, root, config)
     with ci.database(root) as db:
         repos = db.execute(
             'SELECT repo,MIN(merged_at) AS since FROM deployment_watches GROUP BY repo'

@@ -88,7 +88,8 @@ class CiEventsTests(unittest.TestCase):
             self.assertEqual(ci.dispatch(self.root, 'codex')[0]['status'], 'notified')
             self.assertIn('マージ可能', queue.call_args.args[-1])
             self.git.assert_not_called()
-            self.notifications.assert_called_once_with('PR #7 · PRがマージ可能になりました。 元のCodexチャットに保存しました。')
+            self.notifications.assert_called_once_with('PR #7 · PRがマージ可能になりました。 元のCodexチャットに保存しました。',
+                                                       title='CI監視')
         self.assertEqual(self.accept(success)['accepted'], 0)
 
     def test_deploy_uses_successful_job_target_and_keeps_original_binding_after_merge(self):
@@ -119,6 +120,83 @@ class CiEventsTests(unittest.TestCase):
             self.assertNotIn(workflow_head, queue.call_args.args[-1])
             self.assertEqual(ci.dispatch(self.root, 'codex'), [])
             self.notifications.assert_called_once()
+
+    def test_author_deployment_notifies_unbound_pr_once_and_keeps_bound_chat(self):
+        since, merged_at, completed = ('2026-01-01T00:00:00Z', '2026-01-01T00:05:00Z',
+                                      '2026-01-01T00:10:00Z')
+        (self.root/'deployment-sources.json').write_text(json.dumps({'example/project': {
+            'branch': 'integration', 'workflow': 'deploy.yml', 'job': 'publish',
+            'sha_pattern': r'Serving ([a-f0-9]{40})', 'author': 'owner', 'author_since': since,
+        }}))
+        merged, deployed = 'b'*40, 'c'*40
+        self.pr.update(state='MERGED', baseRefName='integration', mergedAt=merged_at,
+                       mergeCommit={'oid': merged})
+        author_pr = {'user': {'login': 'Owner'}, 'merged_at': merged_at,
+                     'updated_at': merged_at, 'merge_commit_sha': merged}
+        pulls = [dict(author_pr, number=7), dict(author_pr, number=8),
+                 dict(author_pr, number=9, user={'login': 'other'}),
+                 dict(author_pr, number=10, merged_at=None),
+                 dict(author_pr, number=11, merged_at='2025-12-31T00:00:00Z')]
+        deployed_job = {'id': 50, 'name': 'publish', 'conclusion': 'success', 'completed_at': completed}
+
+        def provider(*args):
+            if '/pulls?' in args[1]:
+                return pulls
+            if '/workflows/' in args[1]:
+                return {'workflow_runs': [{'id': 45, 'updated_at': completed}]}
+            return {'jobs': [deployed_job]}
+
+        self.api.side_effect = provider
+        ci.gh_output.side_effect = lambda *args: f'Serving {deployed}' if args[1].endswith('/logs') else 'ahead'
+        with ci.database(self.root) as db:
+            db.execute('UPDATE bindings SET repo=? WHERE number=7', ('Example/Project',))
+        self.assertEqual(ci.collect(self.root)['accepted'], 2)
+        with patch.object(ci, 'queue_message') as queue:
+            delivery = ci.dispatch(self.root, 'codex')
+            self.assertEqual([(row['number'], row['status']) for row in delivery], [(7, 'notified'), (8, 'notified')])
+            queue.assert_called_once()
+            self.assertIn('/pull/7', queue.call_args.args[-1])
+            self.assertEqual(self.notifications.call_count, 2)
+            self.notifications.assert_any_call(
+                'PR #7 · integrationへのデプロイが完了し、このPRの変更が含まれました。 元のCodexチャットに保存しました。',
+                title='デプロイ通知')
+            self.notifications.assert_any_call('PR #8 · integrationへのデプロイが完了し、このPRの変更が含まれました。',
+                                                title='デプロイ通知')
+            self.assertEqual(ci.collect(self.root)['accepted'], 0)
+            self.assertEqual(ci.dispatch(self.root, 'codex'), [])
+            self.assertEqual(self.notifications.call_count, 2)
+
+    def test_bound_deployment_still_announces_when_chat_queue_cannot_be_confirmed(self):
+        with ci.database(self.root) as db:
+            ci.milestones.save_notice(db, 'example/project', 7, self.sha,
+                                      'deployment_complete', environment='integration')
+        with patch.object(ci, 'queue_message', side_effect=ci.MonitorError('queue error', retryable=False)):
+            self.assertEqual(ci.dispatch(self.root, 'codex')[0]['status'], 'failed')
+            self.assertEqual(ci.dispatch(self.root, 'codex'), [])
+        self.notifications.assert_called_once_with(
+            'PR #7 · integrationへのデプロイが完了し、このPRの変更が含まれました。 '
+            '元のCodexチャットへの保存結果を確認できません。', title='デプロイ通知')
+
+    def test_desktop_source_saves_cursor_and_deduplicates_events(self):
+        (self.root/'desktop-sources.json').write_text(json.dumps({'example': {
+            'script': '/example/reader.py', 'title': 'Example notifications'
+        }}))
+        events = [{'id': 'one', 'message': 'Example event'}, {'id': 'one', 'message': 'Duplicate event'}]
+        body = json.dumps({'cursor': {'after': 2}, 'events': events})
+        paused = set()
+        with patch.object(ci.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, body, '')) as run:
+            ci.desktop_sources.cycle(ci, self.root, paused, 60, 3)
+            ci.desktop_sources.cycle(ci, self.root, paused, 60, 3)
+            self.assertEqual([json.loads(call.kwargs['input']) for call in run.call_args_list], [None, {'after': 2}])
+            run.return_value = subprocess.CompletedProcess([], 77, '', '')
+            ci.desktop_sources.cycle(ci, self.root, paused, 60, 3)
+            ci.desktop_sources.cycle(ci, self.root, paused, 60, 3)
+            self.assertEqual(run.call_count, 3)
+        self.assertEqual(paused, {'example'})
+        self.notifications.assert_any_call('Example event', title='Example notifications')
+        self.assertEqual(self.notifications.call_count, 2)
+        with ci.database(self.root) as db:
+            self.assertEqual(db.execute('SELECT status FROM desktop_deliveries').fetchone()['status'], 'notified')
 
     def test_failure_on_later_page_is_collected_and_read_failure_is_not_bypassed(self):
         self.api.return_value = [{'workflow_runs':[self.body(conclusion='success')['workflow_run']]},
@@ -262,6 +340,7 @@ class CiEventsTests(unittest.TestCase):
         self.assertEqual([command[0] for command in commands], ['codex', 'osascript'])
         self.assertIn('display notification', commands[1][2])
         self.assertIn('PR #7', commands[1][3])
+        self.assertEqual(commands[1][4], 'CI監視')
 
     def test_uncertain_native_queue_failure_notifies_instead_of_sending_twice(self):
         self.accept()

@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import continuations
+import desktop_sources
 import milestones
 import publication
 
@@ -49,6 +50,7 @@ def database(root):
             notified INTEGER NOT NULL, detail TEXT NOT NULL);
     ''')
     continuations.schema(db)
+    desktop_sources.schema(db)
     milestones.schema(db)
     try:
         with db:
@@ -76,10 +78,10 @@ def github_error(code, stderr):
     return MonitorError('GitHubを読み取れません。既存の認証・アクセス権・readonly wrapperの設定を確認してください。', retryable=False)
 
 
-def notify(message):
-    script = 'on run argv\ndisplay notification (item 1 of argv) with title "CI監視"\nend run'
+def notify(message, *, title='CI監視'):
+    script = 'on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run'
     try:
-        result = subprocess.run(['osascript', '-e', script, message], capture_output=True, text=True)
+        result = subprocess.run(['osascript', '-e', script, message, title], capture_output=True, text=True)
         if result.returncode == 0:
             return True
     except OSError:
@@ -88,7 +90,7 @@ def notify(message):
     return False
 
 
-def report_problem(root, key, detail, alert_after):
+def report_problem(root, key, detail, alert_after, *, message=None, title='CI監視'):
     with database(root) as db:
         prior = db.execute('SELECT * FROM health WHERE key=?', (key,)).fetchone()
         same = prior is not None and prior['detail'] == detail
@@ -96,7 +98,7 @@ def report_problem(root, key, detail, alert_after):
         notified = bool(same and prior['notified'])
         db.execute('INSERT OR REPLACE INTO health VALUES (?,?,?,?)', (key, count, notified, detail))
     if count >= alert_after and not notified:
-        if notify('自動復帰できていません。'+detail):
+        if notify(message or '自動復帰できていません。'+detail, title=title):
             with database(root) as db:
                 db.execute('UPDATE health SET notified=1 WHERE key=?', (key,))
     return count
@@ -268,10 +270,10 @@ def dispatch(root, codex, alert_after=3):
     results = []
     with database(root) as db:
         entries = db.execute('SELECT d.*, b.thread,b.cwd,b.branch,b.remote FROM deliveries d '
-                             'JOIN bindings b USING(repo,number) WHERE d.status IN '
+                             'LEFT JOIN bindings b USING(repo,number) WHERE d.status IN '
                              '("pending","queued_not_opened","notice_queued_not_opened") '
-                             'AND (b.active=1 OR d.event_key LIKE "deployment_complete:%" '
-                             'OR d.status IN ("queued_not_opened","notice_queued_not_opened"))').fetchall()
+                             'AND (d.event_key LIKE "deployment_complete:%" OR (b.thread IS NOT NULL '
+                             'AND (b.active=1 OR d.status IN ("queued_not_opened","notice_queued_not_opened"))))').fetchall()
     for entry in entries:
         row = dict(entry)
         key = (row['event_key'], row['repo'], row['number'])
@@ -284,9 +286,16 @@ def dispatch(root, codex, alert_after=3):
         status, detail, retryable = 'failed', '', False
         accepted = row['status'] in ('queued_not_opened', 'notice_queued_not_opened')
         notice_only = row['status'] == 'notice_queued_not_opened'
+        failed_notice = None
+        banner_title = 'CI監視'
         try:
             item = json.loads(row['payload'])
             kind = item['kind']
+            if kind == 'deployment_complete':
+                banner_title = 'デプロイ通知'
+            if kind == 'deployment_complete' and row['thread'] is not None:
+                failed_notice = (f'PR #{row["number"]} · {milestones.message(item)} '
+                                 '元のCodexチャットへの保存結果を確認できません。')
             pr = pr_state(row['repo'], row['number']) if not accepted and kind != 'deployment_complete' else None
             if pr is not None and (pr['state'] != 'OPEN' or pr['headRefOid'] != row['sha']):
                 status = 'stale'
@@ -294,6 +303,11 @@ def dispatch(root, codex, alert_after=3):
                 with database(root) as db:
                     db.execute('UPDATE deliveries SET status="pending" WHERE event_key=? AND repo=? AND number=?', key)
                 continue
+            elif kind == 'deployment_complete' and row['thread'] is None:
+                if notify(f'PR #{row["number"]} · {milestones.message(item)}', title=banner_title):
+                    status, detail = 'notified', 'Delivered as a desktop CI notification.'
+                else:
+                    detail = 'CI通知を表示できません。macOSの通知設定を確認してください。'
             else:
                 if not accepted:
                     if kind in ('merge_ready', 'deployment_complete'):
@@ -325,11 +339,13 @@ def dispatch(root, codex, alert_after=3):
             db.execute('UPDATE deliveries SET status=?,detail=? WHERE event_key=? AND repo=? AND number=?',
                        (status, detail, *key))
         if status in ('pending', 'failed'):
-            report_problem(root, alert_key, detail, alert_after if retryable else 1)
+            report_problem(root, alert_key, detail, alert_after if retryable else 1,
+                           message=failed_notice, title=banner_title)
         else:
             recovered(root, alert_key, announce=status in ('queued', 'notified'))
-            if status in ('queued', 'notified'):
-                notify(f'PR #{row["number"]} · {milestones.message(item)} 元のCodexチャットに保存しました。')
+            if row['thread'] is not None and status in ('queued', 'notified'):
+                notify(f'PR #{row["number"]} · {milestones.message(item)} 元のCodexチャットに保存しました。',
+                       title=banner_title)
         results.append({'repo': row['repo'], 'number': row['number'], 'status': status, 'detail': detail})
     return results
 
@@ -396,11 +412,20 @@ def main():
     elif args.command == 'watch':
         if args.interval <= 0 or args.alert_after <= 0:
             parser.error('--interval and --alert-after must be positive')
+        paused_desktop_sources = set()
+        github_stopped = False
         while True:
-            result = watch_cycle(args.state_dir, args.codex_bin, args.alert_after)
-            if args.once or 'error' in result or result['collection']['accepted'] or result['deliveries']:
-                print(json.dumps(result), flush=True)
-            if args.once or result.get('stopped'):
+            if not github_stopped:
+                result = watch_cycle(args.state_dir, args.codex_bin, args.alert_after)
+                if args.once or 'error' in result or result['collection']['accepted'] or result['deliveries']:
+                    print(json.dumps(result), flush=True)
+                github_stopped = result.get('stopped', False)
+            try:
+                desktop_sources.cycle(sys.modules[__name__], args.state_dir, paused_desktop_sources,
+                                      args.interval, args.alert_after)
+            except (OSError, sqlite3.Error):
+                print('Desktop notification source state could not be saved.', file=sys.stderr)
+            if args.once or (github_stopped and not (args.state_dir/'desktop-sources.json').is_file()):
                 return
             time.sleep(args.interval)
     elif args.command == 'dispatch':

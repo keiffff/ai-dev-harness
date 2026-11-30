@@ -27,7 +27,13 @@ The monitor notifies the bound chat once per PR head when GitHub reports an open
 
 For repositories with deployment reporting in a workflow job's log, the local state directory can contain a `deployment-sources.json` map keyed by lowercase repository slug. Each entry provides the PR base `branch`, Actions `workflow` filename, exact deployment `job` name, and `sha_pattern` with one capture group for the deployed full SHA. An optional `environment` sets the displayed name. The monitor watches PRs it sees merge into that branch. A successful deployment job must identify the deployed SHA, and the PR's merge commit must be that SHA or an ancestor. The workflow's own head SHA is independent evidence. Previously closed bindings are outside this watch.
 
-Both events use the original chat and report only the status and evidence links. They do not depend on the local checkout.
+Both events use the original chat for a bound PR and report only the status and evidence links. They do not depend on the local checkout.
+
+To also watch the deploys of PRs by a GitHub author, add `author` (GitHub login) and `author_since` (earliest eligible merge time, in UTC ISO 8601) to the repository's local deployment source. The same 60-second monitor discovers matching merged PRs and uses the same deployment evidence. If the PR has a chat binding, it uses that chat and the existing desktop banner. A PR without a binding gets the desktop banner only. Each deployment notice is recorded once per PR merge SHA.
+
+## Local desktop notification sources
+
+The same monitor can run trusted local Python readers listed in `desktop-sources.json` in the state directory. Each source name maps to an object with an absolute `script` path and a desktop notification `title`. Keep credentials, project-specific rules and source adapters in their existing local owners. Readers run once per watch cycle and must do read-only source access. They receive JSON state (`null` on first run) on stdin and return a `cursor` object and an `events` array of `id` and `message` strings. Use stable IDs when two endpoints describe the same event. An exit status of 77 pauses only that source until the monitor restarts. The monitor persists cursor and pending events together, delivers each event ID once, and keeps source errors separate from GitHub monitoring.
 
 ## Publication checks
 
