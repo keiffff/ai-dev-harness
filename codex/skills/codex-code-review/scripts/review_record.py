@@ -12,6 +12,17 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+
+project_hooks = Path(__file__).resolve().parents[4]/'hooks/codex'
+if not (project_hooks/'project_skills.py').is_file():
+    project_hooks = Path.home()/'.codex/hooks'
+if (project_hooks/'project_skills.py').is_file():
+    sys.path.insert(0, str(project_hooks))
+    from project_skills import terminology_paths
+else:
+    def terminology_paths(cwd, request):
+        return []
 
 
 def read(path):
@@ -316,6 +327,11 @@ def advisor_input(receipt_file, evidence_list, discovery_file, output):
     original = original_inputs((evidence_list.parent / bundle["request"]).read_text(encoding="utf-8")
                                if bundle.get('request') else '')
     text(original['current_request'])
+    terminology = terminology_paths(Path.cwd(), original['current_request'])
+    known = {(item['change'], item['file']) for item in sources}
+    sources.extend({"change": change["id"], "kind": "terminology", "file": str(path),
+                    "content": path.read_text(encoding="utf-8")}
+                   for path in terminology for change in changes if (change['id'], str(path)) not in known)
     packet = {"original_request": original['current_request'],
               "goals": [{"id": c["id"], "purpose": c["purpose"],
                          "requirements": [r["text"] for r in c["requirements"]], "unknowns": c["unknowns"]}
@@ -335,7 +351,7 @@ def advisor_input(receipt_file, evidence_list, discovery_file, output):
         "Act as the independent strategic reviewer under the supplied contract, using this evidence only. "
         "No tools, repository access, commands, delegation, edits or posting. Respond in Japanese. "
         "Original descriptions and the changed code/tests are author proposals. Frame the purpose from the original "
-        "sources before judging the implementation and public research candidates. No Codex choice, finding list "
+        "sources before judging the implementation and public research candidates. Follow terminology sources in reader-facing explanations, preserving code identifiers and quotations. No Codex choice, finding list "
         "or preferred direction is supplied. Return JSON only with changes and objections. "
         "changes contains {id,summary}: a concise reader-facing assessment and recommended direction. "
         "objections contains every significant objection as {id,change,material,kind,claim,location}. "

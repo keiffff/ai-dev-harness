@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,9 @@ from pathlib import Path
 
 
 DEFAULT_REGISTRY = Path.home() / '.local/share/agent-work-memory/knowledge/project-skills/registry.json'
+TERMINOLOGY_SNAPSHOT = 'CODEX_PROJECT_TERMINOLOGY_SNAPSHOT'
+REQUEST_REPOSITORY = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/[0-9]+', re.I)
+ORIGIN_REPOSITORY = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?', re.I)
 
 
 def registry_path() -> Path:
@@ -103,18 +107,70 @@ def register(cwd: Path, files: list[Path], registry: Path | None = None) -> dict
     return {'repository': repository, 'skills': entries}
 
 
-def render_context(cwd: str | None) -> str:
+def origin_repository(git_directory: str) -> str | None:
+    result = subprocess.run(['git', '--git-dir', git_directory, 'config', '--local', '--get', 'remote.origin.url'],
+                            capture_output=True, text=True, check=False)
+    match = ORIGIN_REPOSITORY.fullmatch(result.stdout.strip()) if result.returncode == 0 else None
+    return match[1].casefold() if match else None
+
+
+def terminology_paths(cwd: Path, request: str = '', registry: Path | None = None) -> list[Path]:
+    snapshot = os.environ.get(TERMINOLOGY_SNAPSHOT)
+    if snapshot is not None:
+        return [Path(path) for path in json.loads(snapshot)]
+    data = load_registry(registry if registry is not None else registry_path())
+    if not data:
+        return []
+    checkout = common_directory(cwd)
+    targets = {repo.casefold() for repo in REQUEST_REPOSITORY.findall(request)}
+    if len(targets) > 1:
+        return []
+    if targets:
+        matches = [directory for directory in data if origin_repository(directory) in targets]
+        checkout = matches[0] if len(matches) == 1 else None
+    return terminology_files([skill_entry(name) for name in data.get(checkout, [])])
+
+
+def terminology_files(entries: list[dict[str, str]]) -> list[Path]:
+    paths = []
+    for entry in entries:
+        for line in entry['metadata'].splitlines():
+            key, _, value = line.strip().partition(':')
+            if key == 'writing_terminology':
+                root = Path(entry['path']).parent.resolve()
+                path = (root/value.strip()).resolve()
+                if not path.is_relative_to(root) or not path.is_file():
+                    raise ValueError('Registered writing terminology must be an existing file inside its skill')
+                if path not in paths:
+                    paths.append(path)
+    return paths
+
+
+def terminology_context(paths: list[Path]) -> str:
+    if not paths:
+        return ''
+    return ('Project terminology for reader-facing text. Use these terms where applicable and preserve '
+            'source quotations and code identifiers.\n\n' +
+            '\n\n'.join(path.read_text(encoding='utf-8').strip() for path in paths))
+
+
+def render_context(cwd: str | None, request: str = '') -> str:
     if not cwd:
         return ''
     try:
         index = skill_index(Path(cwd))
+        terminology = ''
+        if TERMINOLOGY_SNAPSHOT not in os.environ:
+            paths = (terminology_paths(Path(cwd), request) if REQUEST_REPOSITORY.search(request)
+                     else terminology_files(index['skills']))
+            terminology = terminology_context(paths)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f'External project skill index unavailable: {error}', file=sys.stderr)
         return 'External project skills for this checkout are unavailable; earlier checkout indexes do not apply.'
     return (
         'External project skills for the current checkout (replaces any earlier checkout index). '
         'Read relevant listed SKILL.md files when choosing project procedures; other projects are not included:\n'
-        + json.dumps(index, ensure_ascii=False)
+        + json.dumps(index, ensure_ascii=False) + ('\n\n' + terminology if terminology else '')
     )
 
 

@@ -31,6 +31,28 @@ class ProjectSkillsTests(unittest.TestCase):
         file.write_text(f'---\nname: {name}\ndescription: Verify the current project.\n---\nPRIVATE BODY {project}\n')
         return file
 
+    def test_terminology_is_resolved_from_checkout_or_unambiguous_pr(self):
+        term_files = []
+        for skill, name in ((self.a, 'Project A'), (self.b, 'Project B')):
+            original = skill.read_text()
+            skill.write_text(original.replace('---\nPRIVATE BODY', 'metadata:\n  writing_terminology: terms.md\n---\nPRIVATE BODY'))
+            glossary = skill.with_name('terms.md')
+            glossary.write_text(name)
+            term_files.append(glossary.resolve())
+        with patch.dict(os.environ, {'CODEX_PROJECT_SKILLS_REGISTRY': str(self.registry)}):
+            with patch.object(skills, 'common_directory', return_value='/git/a'):
+                self.assertEqual(skills.terminology_paths(self.root), term_files[:1])
+                runtime = skills.render_context(str(self.root))
+                self.assertIn('Project A', runtime)
+                self.assertNotIn('Project B', runtime)
+            with (patch.object(skills, 'common_directory', return_value=None),
+                  patch.object(skills, 'origin_repository', side_effect=['example/a', 'example/b'])):
+                self.assertEqual(skills.terminology_paths(self.root, 'https://github.com/Example/B/pull/7'), term_files[1:])
+                mixed = 'https://github.com/example/a/pull/1 https://github.com/example/b/pull/2'
+                self.assertEqual(skills.terminology_paths(self.root, mixed), [])
+            with patch.dict(os.environ, CODEX_PROJECT_TERMINOLOGY_SNAPSHOT=json.dumps([str(term_files[1])])):
+                self.assertEqual(skills.terminology_paths(self.root), term_files[1:])
+
     def test_worktrees_share_only_the_registered_project(self):
         with patch.object(skills, 'common_directory', return_value='/git/a'):
             first = skills.skill_index(self.root / 'checkout', self.registry)
@@ -99,6 +121,9 @@ class ProjectSkillsTests(unittest.TestCase):
 
     def test_real_runtime_hook_delivers_index_and_restores_it_after_compaction(self):
         common = skills.common_directory(ROOT)
+        self.a.write_text(self.a.read_text().replace(
+            '---\nPRIVATE BODY', 'metadata:\n  writing_terminology: terms.md\n---\nPRIVATE BODY'))
+        self.a.with_name('terms.md').write_text('Use the configured product term.')
         self.registry.write_text(json.dumps({common: [str(self.a)]}))
         contract = self.root / 'contract.md'
         contract.write_text('test contract')
@@ -106,6 +131,7 @@ class ProjectSkillsTests(unittest.TestCase):
                    CODEX_RUNTIME_CONTRACT_STATE_DIR=str(self.root / 'state'),
                    CODEX_SOURCE_LEDGER_DIR=str(self.root / 'ledger'),
                    CODEX_PROJECT_SKILLS_REGISTRY=str(self.registry))
+        env.pop(skills.TERMINOLOGY_SNAPSHOT, None)
         def run(event, **extra):
             payload = {'hook_event_name': event, 'session_id': 'project-skill-test', 'cwd': str(ROOT), **extra}
             return subprocess.run(['python3', str(HOOK_DIR / 'runtime-contract-context.py')],
@@ -116,6 +142,7 @@ class ProjectSkillsTests(unittest.TestCase):
         for result in [first, compact]:
             context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
             self.assertIn('verify-a', context)
+            self.assertIn('Use the configured product term.', context)
             self.assertNotIn('PRIVATE BODY', context)
             self.assertNotIn('verify-b', context)
         self.assertEqual(repeated.stdout, '')

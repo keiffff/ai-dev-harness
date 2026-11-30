@@ -200,7 +200,7 @@ def main() -> None:
     if contract is None:
         return
     text, digest = contract
-    external_skills = project_skills_context(payload.get('cwd'))
+    external_skills = project_skills_context(payload.get('cwd'), payload.get('prompt') or '')
     if external_skills:
         text += '\n\n' + external_skills
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()

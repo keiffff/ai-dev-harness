@@ -36,7 +36,7 @@ class ClaudeWritingTests(unittest.TestCase):
             'with pathlib.Path(os.environ["TEST_WRITER_CALLS"]).open("a") as out: out.write(json.dumps(prompt)+"\\n")\n'
             'sys.stdout.buffer.write(pathlib.Path(os.environ["TEST_WRITER_RESPONSE"]).read_bytes())\n')
         self.wrapper.chmod(0o700)
-        environment = patch.dict(os.environ, CODEX_THREAD_ID='',
+        environment = patch.dict(os.environ, CODEX_THREAD_ID='', CODEX_PROJECT_TERMINOLOGY_SNAPSHOT='[]',
             CLAUDE_STRATEGIC_REVIEW_WRAPPER=str(self.wrapper),
             TEST_WRITER_CALLS=str(self.calls), TEST_WRITER_RESPONSE=str(self.response))
         environment.start()
@@ -48,6 +48,14 @@ class ClaudeWritingTests(unittest.TestCase):
     def packet(self):
         prompt = json.loads(self.calls.read_text().splitlines()[0])
         return json.loads(prompt.split('\n\n')[-1])
+
+    def test_writer_receives_project_terms_without_an_explicit_source_file(self):
+        glossary = self.root/'terms.md'
+        glossary.write_text('Use the configured product term.')
+        with patch.dict(os.environ, CODEX_PROJECT_TERMINOLOGY_SNAPSHOT=json.dumps([str(glossary)])):
+            self.run_writer()
+        sources = self.packet()['source_material']
+        self.assertEqual([item['text'] for item in sources], [self.source.read_text(), glossary.read_text()])
 
     def test_one_call_copies_body_and_notes_exactly_and_preserves_inputs(self):
         body, notes = '## 結果\r\n\r\n- 値は 0。  \r\n', '送信者向けの補足。\n'

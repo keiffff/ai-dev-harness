@@ -11,10 +11,14 @@ import shlex
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
 from evaluate import hashes, trace_metrics
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'hooks/codex'))
+from project_skills import TERMINOLOGY_SNAPSHOT, terminology_context, terminology_paths
 
 
 def digest(path):
@@ -97,10 +101,24 @@ def run_case(case_file, skills_root, output_dir, codex_bin, label, harness_root=
         if (source / '.agents').exists():
             raise ValueError('Initial files must not replace the skill snapshot')
         shutil.copytree(source, project, dirs_exist_ok=True, symlinks=True)
+    terminology_sources = terminology_paths(project, request)
+    terminology = []
+    terminology_root = project / 'project-terminology'
+    if terminology_sources:
+        terminology_root.mkdir()
+    for index, source in enumerate(terminology_sources):
+        target = terminology_root / str(index) / source.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        terminology.append(target)
+    context = terminology_context(terminology)
+    if context:
+        scope += '\n\n' + context
     initial = hashes(project)
     harness_files = {}
     hook_config = []
     env = os.environ.copy()
+    env[TERMINOLOGY_SNAPSHOT] = json.dumps([str(path) for path in terminology])
     if claude_cli:
         claude_cli = claude_cli.resolve()
         if not claude_cli.is_file() or not os.access(claude_cli, os.X_OK):

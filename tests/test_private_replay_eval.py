@@ -1,10 +1,12 @@
 """Synthetic fixtures only; exercise comparison failures, never call a model."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'evals/instruction-load'))
@@ -193,16 +195,26 @@ class ReplayTests(unittest.TestCase):
             (root / 'skills/sample').mkdir(parents=True)
             (root / 'skills/sample/SKILL.md').write_text('sample')
             stub = root / 'codex-stub'
-            stub.write_text('#!' + sys.executable + '\nimport json,pathlib,sys\n'
-                'pathlib.Path("invocation.json").write_text(json.dumps({"args":sys.argv,"input":sys.stdin.read()}))\n'
+            stub.write_text('#!' + sys.executable + '\nimport json,os,pathlib,sys\n'
+                'snapshot = json.loads(os.environ["CODEX_PROJECT_TERMINOLOGY_SNAPSHOT"])\n'
+                'pathlib.Path("invocation.json").write_text(json.dumps('
+                '{"args":sys.argv,"input":sys.stdin.read(),"snapshot":snapshot}))\n'
                 'pathlib.Path(sys.argv[sys.argv.index("-o")+1]).write_text("Pending.")\n'
                 'print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":"Pending."}}))\n')
             stub.chmod(0o700)
             write(root / 'case.json', {'id': 'sample', 'request_file': 'request.txt',
                 'scope_file': 'scope.txt', 'seed_file': 'seed.jsonl', 'rubric_file': 'rubric.json',
                 'session_id': 'sample', 'model': 'sample', 'reasoning': 'sample'})
-            run = replay.run_case(root / 'case.json', root / 'skills', root / 'results', stub, 'HIDDEN-LABEL')
+            glossary = root / 'terms.md'
+            glossary.write_text('Use the configured product term.')
+            with patch.dict(os.environ, {replay.TERMINOLOGY_SNAPSHOT: json.dumps([str(glossary)])}):
+                run = replay.run_case(root / 'case.json', root / 'skills', root / 'results', stub, 'HIDDEN-LABEL')
             invocation = (run / 'project/invocation.json').read_text()
+            frozen = run / 'project/project-terminology/0/terms.md'
+            self.assertEqual(json.loads(invocation)['snapshot'], [str(frozen)])
+            self.assertEqual(frozen.read_text(), glossary.read_text())
+            self.assertIn(glossary.read_text(), invocation)
+            self.assertNotIn(str(glossary), invocation)
             self.assertNotIn('HIDDEN-LABEL', invocation)
             self.assertNotIn('HIDDEN-CRITERION', invocation)
             self.assertNotIn(str(root / 'rubric.json'), invocation)

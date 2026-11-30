@@ -11,6 +11,8 @@ Main owns the review judgment. Use one approach-review path, not a separate agen
 
 Start with the outcome the user needs. Check whether the same outcome could be achieved if the proposed mechanism were replaced. From the sources, distinguish that outcome and its essential constraints, the approach already chosen and why, and premises that remain unknown. A chosen approach can bind this PR while it stands; its adoption alone does not make it an essential constraint on all viable approaches. Read a linked decision through the available authorized read path when it governs the approach; preserve an actual access blocker instead of inventing a product decision. Respect accepted decisions and rejected alternatives unless new evidence warrants reopening them. On re-review, check whether the original problem is resolved. A missing diff limits regression attribution, not assessment of evidenced behavior.
 
+Use the terminology supplied by the registered project context in review prose, tables and decision trees. Preserve source quotations and code identifiers. The existing review and replay entry points attach the registered terminology automatically.
+
 ### Reconstruct the feature before reviewing another person's PR
 
 For the first review of someone else's PR, reconstruct the feature from the governing spec or task, the existing behavior and the diff. Establish who uses it and what they do today, what they are trying to accomplish, where and why the current behavior falls short, how the PR changes it, and what can still go wrong. Mark missing or disputed facts with their consequence. For a new feature, describe the unmet need or workflow constraint. Apply the same investigation to the requester's PR when the premise is material or uncertain.

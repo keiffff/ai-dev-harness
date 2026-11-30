@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -17,6 +18,9 @@ class ReviewRecordTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        environment = patch.dict(os.environ, CODEX_PROJECT_TERMINOLOGY_SNAPSHOT='[]')
+        environment.start()
+        self.addCleanup(environment.stop)
         self.root = Path(self.tmp.name)
         (self.root / "source.txt").write_text("The size is measured in bytes. Native option supports bytes. Reviewer: acceptance remains unknown.")
         (self.root / "description.txt").write_text("The size display uses bytes. ORIGINAL_REQUIREMENT_SENTINEL")
@@ -94,6 +98,69 @@ class ReviewRecordTests(unittest.TestCase):
         self.assertIn('判断・確認してほしい点：1件',output)
         self.assertEqual(len(review.read(bound)['objections']),2)
 
+    def test_foreign_change_context_precedes_recommendation_and_findings(self):
+        self.plan["changes"][0]["opening"] = "context"
+        self.save(self.plan_file, self.plan)
+        self.receipt = self.root / "context-receipt.json"
+        review.prepare(self.plan_file, self.receipt)
+        result = self.result["changes"][0]
+        result["context"] = {"text": "アップロード画面でサイズ制限を表示する変更です。", "evidence": self.ref}
+        for structured in (False, True):
+            with self.subTest(structured=structured):
+                raw, bound = self.root / "report.json", self.root / "advice.json"
+                if structured:
+                    self.save(raw, self.structured_report())
+                    review.bind_advice(self.receipt, raw, None, bound)
+                self.save(self.assessment, self.result)
+                output = review.render(self.receipt, self.assessment, advice_file=bound if structured else None)
+                first = result["context"]["text"]
+                recommendation = '推奨：' if structured else result["delivery"]["summary"]
+                self.assertLess(output.index(first), output.index(recommendation))
+                if structured:
+                    self.assertLess(output.index(recommendation), output.index("#### 修正する点"))
+                else:
+                    self.assertLess(output.index(recommendation), output.index("#### 確認する点"))
+        result.pop("context")
+        self.save(self.assessment, self.result)
+        with self.assertRaisesRegex(ValueError, "context-first review needs"):
+            review.render(self.receipt, self.assessment, advice_file=bound)
+
+    def test_feature_sections_and_approach_tree_render_before_detailed_review_once(self):
+        self.plan["changes"][0]["opening"] = "context"
+        self.save(self.plan_file, self.plan)
+        self.receipt = self.root / "structured-context-receipt.json"
+        review.prepare(self.plan_file, self.receipt)
+        raw, bound = self.root/'report.json', self.root/'advice.json'
+        report = self.structured_report()
+        self.save(raw, report)
+        review.bind_advice(self.receipt, raw, None, bound)
+        result = self.result["changes"][0]
+        table = "| 操作 | 結果 |\n|---|---|\n| ファイルを選ぶ | サイズ制限を表示する |"
+        result["context"] = {"evidence": self.ref, "sections": {
+            "feature": "アップロード画面の説明", "purpose": "制限を伝える", "cause": "画面ごとに単位が違う",
+            "approach": "共通の表示設定にそろえる", "remaining": table,
+            "comparison": "共通設定と画面ごとの設定を比較"}}
+        tree = "全画面で共通の単位が必要か\n├─ 必要 → 共通設定\n└─ 不要 → 各画面で設定"
+        result["decisions"] = [{"text": "表示対象を確認してください。", "tree": tree,
+                                "before_recommendation": True, "objections": ["scope"]}]
+        self.save(self.assessment, self.result)
+        output = review.render(self.receipt, self.assessment, advice_file=bound)
+        parts = ["#### 仕様と現状", "#### 今回の目的", "#### 取り得る案", "#### 判断ツリー", tree,
+                 "暫定案：", "#### 変更の背景", "#### PRの修正方式", "#### それでも残る問題",
+                 table, "#### 修正する点"]
+        self.assertNotIn("修正が必要な点があります。", output)
+        self.assertEqual([output.index(part) for part in parts], sorted(output.index(part) for part in parts))
+        self.assertEqual(output.count("```text\n" + tree + "\n```"), 1)
+        self.assertLess(output.index(tree), output.index("表示対象を確認してください。"))
+        self.assertIn(report['objections'][0]['claim'], output)
+
+    def test_known_owner_can_keep_findings_first(self):
+        self.plan["changes"][0]["opening"] = "findings"
+        self.save(self.plan_file, self.plan)
+        self.receipt = self.root / "findings-receipt.json"
+        review.prepare(self.plan_file, self.receipt)
+        self.assertTrue(self.render().startswith("### upload\n\nサイズ表示には標準の設定が適切。"))
+
     def test_structured_reader_text_cannot_be_rewritten_after_binding(self):
         report=self.structured_report()
         raw,bound=self.root/'report.json',self.root/'advice.json'
@@ -117,6 +184,18 @@ class ReviewRecordTests(unittest.TestCase):
         output=review.render(self.receipt,self.assessment,advice_file=bound)
         self.assertIn(report['objections'][0]['claim'].split('\n\n',1)[0],output)
         self.assertIn('既存の単位契約を照合して解消した。',output)
+
+    def test_advisor_automatically_gets_the_frozen_project_terminology(self):
+        glossary = self.root/'terms.md'
+        glossary.write_text('Use the configured product term.')
+        packet = self.root/'advisor-packet.txt'
+        self.save(self.evidence_list, {'request': 'request.txt',
+            'descriptions': [{'change': 'upload', 'file': 'description.txt'}],
+            'diffs': [], 'sources': [], 'diff_unavailable': {'upload': 'No diff'}})
+        with patch.dict(os.environ, CODEX_PROJECT_TERMINOLOGY_SNAPSHOT=json.dumps([str(glossary)])):
+            review.advisor_input(self.receipt, self.evidence_list, None, packet)
+        self.assertIn('"kind": "terminology"', packet.read_text())
+        self.assertEqual(packet.read_text().count(glossary.read_text()), 1)
 
     def test_run_advisor_uses_one_call_and_automatically_binds_its_report(self):
         report=self.structured_report()
