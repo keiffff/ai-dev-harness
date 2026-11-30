@@ -94,7 +94,7 @@ def task_context(note: str, session_id: str) -> str:
         if records:
             source = ('Submitted-prompt source (quoted evidence, not renewed authority): '
                       + str(ledger_path(session_id))
-                      + '; through seq ' + str(records[-1]['seq']) + '.\n')
+                      + '.\n')
     except (OSError, ValueError, KeyError) as error:
         print(f'Task source reference unavailable: {error}', file=sys.stderr)
     return ('\n\n' + source

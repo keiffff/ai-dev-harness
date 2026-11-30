@@ -96,7 +96,7 @@ class RuntimeTaskNoteTests(unittest.TestCase):
             self.assertIn(payload['prompt'], compacted)
             self.assertNotIn('new benchmark', source.read_text())
 
-    def test_source_reference_tracks_new_submission_without_rewriting_plan(self):
+    def test_new_submission_is_saved_without_resending_unchanged_task_context(self):
         with tempfile.TemporaryDirectory() as directory:
             root, note, env = self.prepare(directory)
             env['CODEX_SOURCE_LEDGER_DIR'] = str(root / 'sources')
@@ -107,9 +107,15 @@ class RuntimeTaskNoteTests(unittest.TestCase):
                     input=json.dumps({'session_id': 'task-a', 'hook_event_name': 'UserPromptSubmit', 'prompt': prompt}),
                     env=env, text=True, capture_output=True)
                 self.assertEqual(process.returncode, 0, process.stderr)
-                contexts.append(json.loads(process.stdout)['hookSpecificOutput']['additionalContext'])
-            self.assertIn('through seq 1', contexts[0])
-            self.assertIn('through seq 2', contexts[1])
+                contexts.append(process.stdout)
+            source = root / 'sources' / (hashlib.sha256(b'task-a').hexdigest() + '.jsonl')
+            first_context = json.loads(contexts[0])['hookSpecificOutput']['additionalContext']
+            self.assertIn(str(source), first_context)
+            self.assertEqual(contexts[1], '')
+            self.assertEqual([json.loads(line)['text'] for line in source.read_text().splitlines()],
+                             ['Prepare a draft.', 'Stop; do not edit files.'])
+            restored = self.context(env, event='SessionStart', source='resume')
+            self.assertIn('Stop; do not edit files.', restored)
             self.assertEqual(note.read_text(), 'Goal: repair normal generation.\nUnfinished: execute the normal entry.\n')
             other = self.context(env, session='task-b')
             self.assertNotIn(str(root / 'sources'), other)
