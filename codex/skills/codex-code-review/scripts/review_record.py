@@ -43,6 +43,13 @@ def text(value):
     return value
 
 
+def decision_body(entry):
+    description = text(entry["text"])
+    if "tree" in entry:
+        return "```text\n" + text(entry["tree"]).strip("\n") + "\n```\n\n" + description
+    return description
+
+
 def indexed(items):
     result = {}
     for item in items:
@@ -74,6 +81,8 @@ def prepare(plan_file, receipt_file):
     sources = {}
     for change in changes.values():
         text(change["purpose"])
+        if change.get("opening", "findings") not in ("context", "findings"):
+            raise ValueError("Unknown review opening")
         if not isinstance(change["mechanisms"], list):
             raise ValueError("List the relevant technologies, or none for a minor local change")
         for mechanism in change["mechanisms"]:
@@ -461,6 +470,7 @@ def render(receipt_file, assessment_file, discovery_file=None, advice_file=None)
             evidence(finding["evidence"], assessment_file.parent)
         # Validate the full execution record, but deliver the reader's decisions,
         # not the ledger. Coverage is checked before emitting any summary.
+        context_first = change.get("opening") == "context"
         if advice.get('reader_changes'):
             actions = [o for o in advice['objections'] if o['change']==key]
             decisions = list(result.get('decisions',[]))
@@ -482,9 +492,13 @@ def render(receipt_file, assessment_file, discovery_file=None, advice_file=None)
             explanations = '\n\n'.join(
                 '- '+o['claim'].split('\n\n',1)[0]+
                 '\n  - 判断根拠：'+dispositions[o['id']]['reason'] for o in resolved)
-            prefix = ('修正が必要な点があります。\n\n' if findings else
-                      '判断が必要な点が残っています。\n\n' if decisions else '')
-            delivery = {'summary':prefix+'推奨：'+text(result['choice'])+'\n\n'+text(result['reason']),
+            prefix = ''
+            if not context_first:
+                prefix = ('修正が必要な点があります。\n\n' if findings else
+                          '判断が必要な点が残っています。\n\n' if decisions else '')
+            recommendation = ('暫定案：' if any(d.get('before_recommendation') is True for d in decisions)
+                              else '推奨：')
+            delivery = {'summary':prefix+recommendation+text(result['choice'])+'\n\n'+text(result['reason']),
                         'decisions':decisions,
                         'claude_summary':'修正提案'+str(sum(o['kind']=='correction' for o in actions))+
                         '件、判断事項'+str(sum(o['kind']=='decision' for o in actions))+
@@ -507,14 +521,45 @@ def render(receipt_file, assessment_file, discovery_file=None, advice_file=None)
             raise ValueError("Every material unresolved objection needs a finding or reader decision")
         if not {cid for cid, o in goal_results.items() if o["status"] == "not_met"} <= covered_goals:
             raise ValueError("Every goal mismatch needs a finding or reader decision")
-        body += ["### " + key, text(delivery["summary"]),
-                 "修正が必要な点：" + str(len(result["findings"])) + "件。"]
+        body.append("### " + key)
+        sections = None
+        if context_first:
+            context = result.get("context")
+            if not isinstance(context, dict):
+                raise ValueError("A context-first review needs feature and change context")
+            evidence(context["evidence"], assessment_file.parent)
+            if "sections" in context:
+                sections = context["sections"]
+                body.extend(["#### 仕様と現状", text(sections["feature"]),
+                             "#### 今回の目的", text(sections["purpose"])])
+                if "comparison" in sections:
+                    body.extend(["#### 取り得る案", text(sections["comparison"])])
+            else:
+                body.append(text(context["text"]))
+        approach_decisions = [entry for entry in decisions if entry.get("before_recommendation") is True]
+        later_decisions = [entry for entry in decisions if entry.get("before_recommendation") is not True]
+        if approach_decisions:
+            body.append("#### 判断ツリー")
+            body.extend(decision_body(entry) for entry in approach_decisions)
+        body.append(text(delivery["summary"]))
+        if sections is not None:
+            for field, heading in (("cause", "変更の背景"), ("approach", "PRの修正方式"),
+                                   ("remaining", "それでも残る問題")):
+                if field in sections:
+                    body.extend(["#### " + heading, text(sections[field])])
+        if result["findings"] and context_first:
+            body.append("#### 修正する点")
+        elif not context_first:
+            body.append("修正が必要な点：" + str(len(result["findings"])) + "件。")
         for finding in result["findings"]:
             body += [text(finding["comment"]) + "\n\n場所：" + text(finding["location"])]
-        if decisions:
-            body.append("判断・確認してほしい点：" + str(len(decisions)) + "件。")
-            body.extend(text(entry["text"]) for entry in decisions)
-        else:
+        if later_decisions:
+            if context_first:
+                body.append("#### 確認する点")
+            else:
+                body.append("判断・確認してほしい点：" + str(len(later_decisions)) + "件。")
+            body.extend(decision_body(entry) for entry in later_decisions)
+        elif not approach_decisions and not context_first:
             body.append("判断・確認してほしい点：ありません。")
         material = any(o["material"] for oid, o in objections.items() if o["change"] == key)
         if material:
