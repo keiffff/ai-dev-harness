@@ -380,6 +380,10 @@ def run_advisor(receipt_file,evidence_list,discovery_file,work_dir):
     return output
 
 
+def requires_reader_action(objection, disposition):
+    return disposition.get("reader_action_required", objection["material"])
+
+
 def render(receipt_file, assessment_file, discovery_file=None, advice_file=None):
     receipt = read(receipt_file)
     plan_file = Path(receipt["plan"])
@@ -435,6 +439,10 @@ def render(receipt_file, assessment_file, discovery_file=None, advice_file=None)
         if item["status"] not in ("accepted", "resolved", "unresolved"):
             raise ValueError("Unknown disposition")
         text(item["reason"])
+        if "reader_action_required" in item and (
+            item["status"] != "unresolved" or type(item["reader_action_required"]) is not bool
+        ):
+            raise ValueError("reader_action_required must be a boolean on an unresolved disposition")
         if item["status"] != "unresolved":
             evidence(item["evidence"], assessment_file.parent)
     body = []
@@ -467,8 +475,12 @@ def render(receipt_file, assessment_file, discovery_file=None, advice_file=None)
                 text(outcome['reason'])
                 if outcome['status'] in ('met', 'not_met'):
                     evidence(outcome['evidence'], assessment_file.parent)
-        pending = [o for oid, o in objections.items() if o["change"] == key
-                   and o["material"] and dispositions[oid]["status"] == "unresolved"]
+        required_objections = {
+            oid for oid, objection in objections.items()
+            if objection["change"] == key
+            and dispositions[oid]["status"] == "unresolved"
+            and requires_reader_action(objection, dispositions[oid])
+        }
         options = result["options"]
         names = [text(o["name"]) for o in options]
         if not names or len(set(names)) != len(names) or result["choice"] not in names:
@@ -492,15 +504,21 @@ def render(receipt_file, assessment_file, discovery_file=None, advice_file=None)
             decisions = list(result.get('decisions',[]))
             findings = list(result['findings'])
             for item in actions:
-                status = dispositions[item['id']]['status']
-                if status == 'resolved' or (status == 'unresolved' and not item['material']):
+                disposition = dispositions[item['id']]
+                status = disposition['status']
+                if status == 'resolved' or (
+                    status == 'unresolved' and item['id'] not in required_objections
+                ):
                     continue
                 entry = {'objections':[item['id']], 'goal_checks':[]}
                 if status == 'accepted' and item['kind']=='correction':
                     findings.append({**entry,'comment':item['claim'],'location':item['location'],
                                      'evidence':item['evidence']})
                 else:
-                    decisions.append({**entry,'text':item['claim']+'\n\n参照：'+item['location']})
+                    decision_text = item['claim']
+                    if status == 'unresolved':
+                        decision_text += '\n\n照合結果：' + disposition['reason']
+                    decisions.append({**entry, 'text': decision_text + '\n\n参照：' + item['location']})
             result = {**result,'findings':findings}
             counts = {status:sum(dispositions[o['id']]['status']==status for o in actions)
                       for status in ('accepted','resolved','unresolved')}
@@ -533,8 +551,8 @@ def render(receipt_file, assessment_file, discovery_file=None, advice_file=None)
                 raise ValueError("Delivery references an unknown or differently scoped review item")
             covered_objections.update(ids)
             covered_goals.update(goals)
-        if not {o["id"] for o in pending} <= covered_objections:
-            raise ValueError("Every material unresolved objection needs a finding or reader decision")
+        if not required_objections <= covered_objections:
+            raise ValueError("Every unresolved objection requiring reader action needs a finding or reader decision")
         if not {cid for cid, o in goal_results.items() if o["status"] == "not_met"} <= covered_goals:
             raise ValueError("Every goal mismatch needs a finding or reader decision")
         body.append("### " + key)

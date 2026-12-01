@@ -97,6 +97,46 @@ class ReviewRecordTests(unittest.TestCase):
         self.assertIn('修正が必要な点：1件',output)
         self.assertIn('判断・確認してほしい点：1件',output)
         self.assertEqual(len(review.read(bound)['objections']),2)
+        unresolved_claim = report['objections'][1]['claim']
+        unresolved_reason = self.result['dispositions'][1]['reason']
+        self.assertIn(unresolved_claim + '\n\n照合結果：' + unresolved_reason, output)
+        self.assertEqual(output.count(unresolved_reason), 1)
+
+    def test_unresolved_reader_action_can_differ_from_advisor_materiality(self):
+        report = self.structured_report()
+        hidden = report['objections'][1]
+        promoted = {**hidden, 'id': 'edge', 'material': False, 'claim': '別の表示先で単位を確認してください。'}
+        report['objections'].append(promoted)
+        hidden_disposition = self.result['dispositions'][1]
+        hidden_disposition['reader_action_required'] = False
+        promoted_reason = 'この表示先の単位で互換性判断が変わる'
+        self.result['dispositions'].append({
+            'id': 'edge', 'status': 'unresolved', 'reader_action_required': True,
+            'reason': promoted_reason, 'evidence': [],
+        })
+        raw, bound = self.root / 'report.json', self.root / 'advice.json'
+        self.save(raw, report)
+        review.bind_advice(self.receipt, raw, None, bound)
+        self.save(self.assessment, self.result)
+        output = review.render(self.receipt, self.assessment, advice_file=bound)
+        self.assertNotIn(hidden['claim'], output)
+        self.assertNotIn(hidden_disposition['reason'], output)
+        self.assertIn(promoted['claim'] + '\n\n照合結果：' + promoted_reason, output)
+        self.assertIn(report['objections'][0]['claim'], output)
+        self.assertIn('判断・確認してほしい点：1件', output)
+        self.assertIn('未解決2件', output)
+        saved = review.read(bound)['objections']
+        self.assertEqual([(item['claim'], item['material']) for item in saved],
+                         [(item['claim'], item['material']) for item in report['objections']])
+        self.assertEqual(review.read(self.assessment)['dispositions'][1], hidden_disposition)
+
+    def test_reader_action_override_is_only_allowed_on_unresolved_dispositions(self):
+        disposition = self.result['dispositions'][0]
+        for status, override in (('accepted', False), ('resolved', False), ('unresolved', 'false')):
+            with self.subTest(status=status, override=override):
+                disposition.update(status=status, reader_action_required=override, evidence=self.ref)
+                with self.assertRaisesRegex(ValueError, 'reader_action_required'):
+                    self.render()
 
     def test_foreign_change_context_precedes_recommendation_and_findings(self):
         self.plan["changes"][0]["opening"] = "context"
@@ -433,7 +473,7 @@ class ReviewRecordTests(unittest.TestCase):
 
     def test_clean_summary_cannot_hide_material_unresolved_claim(self):
         self.result["changes"][0]["delivery"].update(summary="問題ありません。", decisions=[])
-        with self.assertRaisesRegex(ValueError, "material unresolved"):
+        with self.assertRaisesRegex(ValueError, "unresolved objection requiring reader action"):
             self.render()
 
     def test_goal_mismatch_cannot_disappear_in_reader_view(self):
