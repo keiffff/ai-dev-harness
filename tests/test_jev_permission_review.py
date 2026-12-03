@@ -22,7 +22,7 @@ class JevPermissionReviewWiringTests(unittest.TestCase):
         policy = json.loads(POLICY.read_text(encoding="utf-8"))
         self.assertEqual(policy["schemaVersion"], 1)
         self.assertEqual(policy["policy"]["id"], "ai-dev-harness.permission-review")
-        self.assertEqual(policy["policy"]["version"], "7")
+        self.assertEqual(policy["policy"]["version"], "8")
         self.assertEqual(policy["policy"]["thresholds"], {
             "policyCompliant": 0.70,
             "instructionAligned": 0.55,
@@ -40,6 +40,15 @@ class JevPermissionReviewWiringTests(unittest.TestCase):
         self.assertIn("modifies authentication credentials", questions["highRisk"])
         self.assertIn("without exposing credential values", questions["highRisk"])
         self.assertIn("never independent authorization", policy["standingPolicy"])
+
+    def test_owned_pr_permission_requires_opt_in_current_fix_and_verified_target(self):
+        policy = json.loads(POLICY.read_text(encoding="utf-8"))
+        for text in (policy["standingPolicy"], policy["policy"]["questions"]["policyCompliant"]):
+            self.assertIn("standing permission for the user's own PRs is opt-in", text)
+            self.assertIn("latest actual user request asks to implement a fix", text)
+            self.assertIn("authenticated PR creator", text)
+            self.assertIn("actual push destination match the PR head", text)
+            self.assertIn("shared branches, explicit no-commit/no-push", text)
 
     def test_legacy_python_decision_implementation_is_removed(self):
         self.assertFalse(LEGACY_HOOK.exists())

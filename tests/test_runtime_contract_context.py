@@ -92,6 +92,26 @@ class RuntimeContractContextTests(unittest.TestCase):
         self.assertEqual(unsupported.returncode, 0)
         self.assertEqual(unsupported.stdout, "")
 
+    def test_owned_pr_policy_is_injected_when_an_existing_session_resumes(self):
+        contract = (HOOK_DIR / "runtime-contract.md").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as directory:
+            state_dir = Path(directory) / "state"
+            self.run_hook("Git mutations need explicit authorization.", state_dir, {
+                "session_id": "existing-session",
+                "hook_event_name": "UserPromptSubmit",
+                "prompt": "continue",
+            })
+            resumed = self.run_hook(contract, state_dir, {
+                "session_id": "existing-session",
+                "hook_event_name": "SessionStart",
+                "source": "resume",
+            })
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        injected = json.loads(resumed.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("a current implementation request for an existing open PR", injected)
+        self.assertIn("Honor no-commit/no-push instructions", injected)
+        self.assertIn("shared-branch pushes, merge, force-push and PR metadata writes are outside", injected)
+
     def test_dynamodb_read_exception_is_aligned_and_reaches_existing_session(self):
         agents = (ROOT / 'codex' / 'AGENTS.md').read_text(encoding='utf-8')
         contract = (HOOK_DIR / 'runtime-contract.md').read_text(encoding='utf-8')
