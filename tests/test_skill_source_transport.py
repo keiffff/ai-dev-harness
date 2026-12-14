@@ -71,6 +71,14 @@ class SkillSourceTransportTests(unittest.TestCase):
         capture=self.root/'html-input.txt'
         fake=self.root/'claude'
         artifact=self.root/'report.html'
+        glossary=self.root/'terms.md'
+        glossary.write_bytes('正式名称は「操作パネル」。\r\n'.encode())
+        skill=self.root/'SKILL.md'
+        skill.write_text('---\nname: sample\ndescription: Sample project.\nmetadata:\n  writing_terminology: terms.md\n---\n')
+        common=subprocess.check_output(['git','rev-parse','--path-format=absolute','--git-common-dir'],
+                                       cwd=ROOT,text=True).strip()
+        registry=self.root/'project-skills.json'
+        registry.write_text(json.dumps({str(Path(common).resolve()):[str(skill)]}))
         body='<!doctype html><html><body><p data-fact="F1" data-weight="load-bearing">説明</p><!-- REPORT-META facts: F1: U1 structure: one information_weighting: main: F1 inferences: [] --></body></html>'
         fake.write_text(f'#!{sys.executable}\nimport sys\nfrom pathlib import Path\n'
             'if "--help" in sys.argv: print("--safe-mode"); raise SystemExit(0)\n'
@@ -78,11 +86,14 @@ class SkillSourceTransportTests(unittest.TestCase):
         fake.chmod(0o755)
         result=subprocess.run([sys.executable,str(ROOT/'wrappers/bin/claude-html-report.example'),
             '--evidence-file',str(self.source),'--output-file',str(artifact)],capture_output=True,text=True,
-            env={**os.environ,'CLAUDE_HTML_REPORT_CLI':str(fake),'CLAUDE_CODE_OAUTH_TOKEN':'synthetic-token'})
+            cwd=ROOT, env={**os.environ,'CLAUDE_HTML_REPORT_CLI':str(fake),
+                'CLAUDE_CODE_OAUTH_TOKEN':'synthetic-token','CODEX_PROJECT_SKILLS_REGISTRY':str(registry)})
         self.assertEqual(result.returncode,0,result.stderr)
         packet=json.loads(capture.read_text().split('--- PACKET ---\n',1)[1])
         self.assertEqual(packet['request']['content'],self.request)
         self.assertEqual(packet['saved_conversation']['turns'][-1]['text'],self.prior)
+        self.assertEqual(packet['project_terminology'][0]['content'].encode(),glossary.read_bytes())
+        self.assertEqual([item['path'] for item in packet['evidence']],[str(self.source.resolve())])
         self.assertEqual(artifact.read_text(),body+'\n')
 
     def test_normal_gemini_cli_prints_the_body_in_one_call_without_a_packet_file(self):

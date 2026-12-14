@@ -149,8 +149,8 @@ def registered_references(entries: list[dict[str, str]], field: str) -> list[Pat
 def terminology_context(paths: list[Path]) -> str:
     if not paths:
         return ''
-    return ('Project terminology for reader-facing text. Use these terms where applicable and preserve '
-            'source quotations and code identifiers.\n\n' +
+    return ('Project terminology for reader-facing text. Use these terms in prose, tables and diagrams. '
+            'Check the wording before delivery. Preserve source quotations and code identifiers.\n\n' +
             '\n\n'.join(path.read_text(encoding='utf-8').strip() for path in paths))
 
 
