@@ -59,7 +59,7 @@ Keep discovered defects separate from their disposition. Do not silently discard
 
 ### Weigh likelihood and consequence
 
-For each candidate, establish the actor's goal or exposed system condition, the route to the trigger, the violated contract and the actual consequence. Technically possible user actions do not establish a realistic combined workflow: explain why the goal leads to that order or timing, rather than restating a feature as a goal. A nearby defensive comment/check establishes mechanics, not a universal product requirement. Bypassing the PR's own guard alone does not establish harm.
+Before reporting a defect, establish what operation or system event can trigger it, which contract it violates, and what outcome follows. Trace the actual execution path, including any conditions or event ordering the claim depends on.
 
 Explain likelihood/frequency together with affected scope, recurrence, harm and recoverability in ordinary language. Frequent small failures can accumulate; rare failures can have severe consequences. Use numbers only when supported; do not invent user counts, probabilities or urgency. State whether correction is warranted now and why, without P0/P1/P2/P3 or other unexplained priority codes. Deliberate abuse, concurrent updates, network failures and retries are judged by actual exposure and contract.
 
