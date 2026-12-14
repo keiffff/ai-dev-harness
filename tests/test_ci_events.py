@@ -181,7 +181,8 @@ class CiEventsTests(unittest.TestCase):
         (self.root/'desktop-sources.json').write_text(json.dumps({'example': {
             'script': '/example/reader.py', 'title': 'Example notifications'
         }}))
-        events = [{'id': 'one', 'message': 'Example event'}, {'id': 'one', 'message': 'Duplicate event'}]
+        url = 'https://example.com/view/EXAMPLE-42'
+        events = [{'id': 'one', 'message': 'Example event', 'url': url}, {'id': 'one', 'message': 'Duplicate event'}]
         body = json.dumps({'cursor': {'after': 2}, 'events': events})
         paused = set()
         with patch.object(ci.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, body, '')) as run:
@@ -193,10 +194,19 @@ class CiEventsTests(unittest.TestCase):
             ci.desktop_sources.cycle(ci, self.root, paused, 60, 3)
             self.assertEqual(run.call_count, 3)
         self.assertEqual(paused, {'example'})
-        self.notifications.assert_any_call('Example event', title='Example notifications')
+        self.notifications.assert_any_call('Example event', title='Example notifications', url=url)
         self.assertEqual(self.notifications.call_count, 2)
         with ci.database(self.root) as db:
             self.assertEqual(db.execute('SELECT status FROM desktop_deliveries').fetchone()['status'], 'notified')
+
+    def test_pending_events_from_previous_desktop_schema_still_deliver(self):
+        with sqlite3.connect(self.root/'events.sqlite') as db:
+            db.execute('DROP TABLE desktop_deliveries')
+            db.execute('CREATE TABLE desktop_deliveries (source TEXT, event TEXT, message TEXT NOT NULL, '
+                       'status TEXT NOT NULL DEFAULT "pending", PRIMARY KEY(source,event))')
+            db.execute('INSERT INTO desktop_deliveries VALUES ("example","one","Legacy event","pending")')
+        ci.desktop_sources.deliver(ci, self.root, 'example', 'Example notifications')
+        self.notifications.assert_called_once_with('Legacy event', title='Example notifications')
 
     def test_failure_on_later_page_is_collected_and_read_failure_is_not_bypassed(self):
         self.api.return_value = [{'workflow_runs':[self.body(conclusion='success')['workflow_run']]},

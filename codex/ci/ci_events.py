@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -78,7 +79,31 @@ def github_error(code, stderr):
     return MonitorError('GitHubを読み取れません。既存の認証・アクセス権・readonly wrapperの設定を確認してください。', retryable=False)
 
 
-def notify(message, *, title='CI監視'):
+def notification_url(url):
+    if not isinstance(url, str) or any(character.isspace() or ord(character) < 32 for character in url):
+        return None
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return None
+    if parsed.scheme == 'https' and parsed.hostname and parsed.username is None and parsed.password is None:
+        return url
+    return None
+
+
+def notify(message, *, title='CI監視', url=None):
+    url = notification_url(url)
+    if url:
+        notifier = shutil.which('terminal-notifier')
+        if notifier:
+            try:
+                result = subprocess.run([notifier, '-title', title, '-message', message, '-open', url],
+                                        capture_output=True, timeout=10)
+                if result.returncode == 0:
+                    return True
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        message += '\n'+url
     script = 'on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run'
     try:
         result = subprocess.run(['osascript', '-e', script, message, title], capture_output=True, text=True)

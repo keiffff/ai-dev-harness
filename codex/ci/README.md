@@ -33,7 +33,7 @@ To also watch the deploys of PRs by a GitHub author, add `author` (GitHub login)
 
 ## Local desktop notification sources
 
-The same monitor can run trusted local Python readers listed in `desktop-sources.json` in the state directory. Each source name maps to an object with an absolute `script` path and a desktop notification `title`. Keep credentials, project-specific rules and source adapters in their existing local owners. Readers run once per watch cycle and must do read-only source access. They receive JSON state (`null` on first run) on stdin and return a `cursor` object and an `events` array of `id` and `message` strings. Use stable IDs when two endpoints describe the same event. An exit status of 77 pauses only that source until the monitor restarts. The monitor persists cursor and pending events together, delivers each event ID once, and keeps source errors separate from GitHub monitoring.
+The same monitor can run trusted local Python readers listed in `desktop-sources.json` in the state directory. Each source name maps to an object with an absolute `script` path and a desktop notification `title`. Keep credentials, project-specific rules and source adapters in their existing local owners. Readers run once per watch cycle and must do read-only source access. They receive JSON state (`null` on first run) on stdin and return a `cursor` object and an `events` array of `id` and `message` strings, with an optional HTTPS `url` for click-through. Use stable IDs when two endpoints describe the same event. An exit status of 77 pauses only that source until the monitor restarts. The monitor persists cursor and pending events together, delivers each event ID once, and keeps source errors separate from GitHub monitoring.
 
 ## Publication checks
 
