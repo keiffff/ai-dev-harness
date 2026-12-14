@@ -11,6 +11,8 @@ Claude owns the initial complete report composition and every editorial revision
 
 ## Prepare The Contract
 
+When a report shows an existing product's screens or interactions, collect captures from the production UI first. Use `codex-frontend-ui` for the evidence, including actual execution on both versions for a before/after behavior comparison. Use mock screens or interactions only on explicit request.
+
 Read [report contract](references/report-contract.md). Supply the user's relevant request and feedback verbatim, plus the original evidence files. Do not write a task-specific packet, source summary, design brief, ranked takeaway, information budget or comprehension dependencies for Claude. Claude derives these from the original request and evidence. Codex owns collection and verification; Claude owns interpretation and composition. Do not mark an entire research bundle as load-bearing because it contains one essential conclusion; source completeness is not presentation priority.
 
 Use primary documents, source code, raw measurements, logs and actual artifacts as evidence. Preserve their contents rather than rewriting them into a fact ledger or substituting Codex deductions. Source IDs and hashes are mechanical provenance, not editorial instructions. Do not disguise a Codex-authored brief as an evidence file. Keep the packet relevant to the user's task without selecting excerpts merely to steer Claude toward a preferred answer.

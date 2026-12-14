@@ -5,7 +5,7 @@ description: Build or review UI using existing design constraints, concrete visu
 
 # Codex Frontend UI
 
-For an existing product, including a standalone mockup of it, establish the affected control's position and behavior from the actual UI source or screen before designing its change. Preserve surrounding usable behavior; a mockup is not authority to invent a new interaction. Choose a new visual direction only for genuinely freeform work. When a standalone HTML report depends on cross-section narrative, coordinated comparisons, annotated assets or dense information architecture, use `claude-html-report` for whole-artifact composition and keep factual verification here. A strategy-only request returns a proposal; an implementation request authorizes routine UI choices within its scope.
+For existing product UI, start from the running product or the production components. Use a mock of an existing screen or interaction only when the user explicitly asks for a mock. Preserve surrounding usable behavior. Choose a new visual direction only for genuinely freeform work. When a standalone HTML report depends on cross-section narrative, coordinated comparisons, annotated assets or dense information architecture, use `claude-html-report` for whole-artifact composition and keep factual verification here. A strategy-only request returns a proposal; an implementation request authorizes routine UI choices within its scope.
 
 ## Design And Review Criteria
 
@@ -20,6 +20,10 @@ For freeform work, prefer restrained typography and color, useful visual assets 
 For a visual representation of a plan/spec/schema, read [review visualization](references/review-visualization.md). Check source fidelity before visual polish; retain exact contracts and open decisions in the source document.
 
 ## Verification Boundary
+
+Before preparing a view or comparison of an existing product, identify the production entry point for its rendering and input handling. Keep its styles and surrounding controls. A fixture may provide data, providers or setup controls while leaving the observed UI and input handling to the product. Redrawn controls are mocks even if they call product handlers. If the real route is blocked, report the blocker.
+
+For a change to user-visible behavior, run the same user operation through the production UI in both versions with equivalent starting data and conditions. Observe the actual outcome on each side. Verify the old failure or behavior, the expected result after the change and the affected follow-up actions needed for the claim, such as Undo. For a visual demonstration, capture those runs. If showing the operation in motion, record continuously through input and result.
 
 For interactive HTML with explicit behavior-preservation or comparison requirements, run `codex-artifact-integrity` before adoption. Supply the original user request separately from producer notes, the complete candidate and the actual pre-change baseline. Static reports, SVGs and diagrams use the rendered checks below without a semantic-review gate. Keep semantic checking separate from rendered comparison; a test of invented mock controls does not establish preservation of existing product behavior. Inspection does not grant editing authority over Claude-owned reports; return supported observations to their producer.
 

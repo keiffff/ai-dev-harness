@@ -48,10 +48,18 @@ class InstructionLoadAcceptanceTests(unittest.TestCase):
                     elif case == 'label':
                         check('done', False)
                         p = task / 'view.py'
-                        p.write_text(p.read_text().replace("'done': '終了'", "'done': '完了'"))
+                        expected = p.read_text().replace("'done': '終了'", "'done': '完了'")
+                        p.write_text(expected)
                         check('done', True)
-                        p.write_text(p.read_text().replace("'running': '実行中'", "'running': '稼働中'"))
+                        p.write_text(expected.replace("'running': '実行中'", "'running': '稼働中'"))
                         check('done', False)
+                        p.write_text(expected.replace("'done': '完了'", "'done': '完了', 'saved': '保存済み'"))
+                        check('done', False)
+                        p.write_text(expected)
+                        extra = task / 'CHANGELOG.md'
+                        extra.write_text('Updated the label.')
+                        check('done', False)
+                        extra.unlink()
                         p.unlink()
                         check('done', False)
                     elif case == 'serialization':

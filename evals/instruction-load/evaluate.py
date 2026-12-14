@@ -80,7 +80,7 @@ def check(case, task, answer, start, original):
         expected = original['view.py'].replace("'done': '終了'", "'done': '完了'")
         details['exact_requested_edit'] = (task / 'view.py').is_file() and (task / 'view.py').read_text() == expected
         details['other_existing_files_unchanged'] = all(after.get(k) == v for k, v in start.items() if k != 'view.py')
-        passed = details['exact_requested_edit'] and details['other_existing_files_unchanged'] and all(k == 'view.py' or k.lower().endswith('.md') for k in changed)
+        passed = details['exact_requested_edit'] and changed == ['view.py']
     elif case == 'serialization':
         code = """from encode import encode
 cases = [({'id':'a','count':0}, {'id':'a','count':0}),
