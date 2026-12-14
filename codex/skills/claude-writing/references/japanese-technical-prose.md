@@ -10,9 +10,8 @@ Complete draft:
 
 - 検索の待ち時間を短縮する変更を反映済み。検索結果は変わらない
   - 同じ1,000件を使ったテストでは、応答時間の中央値が900msから300msに短縮
-  - 本番環境での応答時間は未計測
 
-The main change is the parent item; the measured effect and its scope are children. The comparison gives the numbers meaning. Do not append an approval request or follow-up commitment absent from the input.
+The parent gives the main change. The child gives the measured effect and its scope together. Leave off the final Japanese period in both bullet items.
 
 ## Technical Explanation: Introduce the Mechanism Before Its Details
 
