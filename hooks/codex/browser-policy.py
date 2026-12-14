@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 from hook_utils import is_invalid_payload, load_payload
+from project_skills import registered_references, skill_index
 
 
 BROWSER_APPROVAL_LINE = "browser-control: allow"
@@ -63,17 +65,18 @@ def repl_server(tool_name: str) -> str:
     return "cua_repl" if "cua_repl" in tool_name else "node_repl"
 
 
-def transcript_context(transcript_path: str, server: str) -> tuple[str, bool, bool]:
+def transcript_context(transcript_path: str, server: str) -> tuple[str, bool, bool, bool]:
     if not transcript_path:
-        return "", False, False
+        return "", False, False, False
     try:
         transcript = Path(transcript_path).open(encoding="utf-8")
     except (OSError, UnicodeError):
-        return "", False, False
+        return "", False, False, False
 
     latest_message = ""
     browser_runtime_seen = False
     iab_selected = False
+    iab_used_this_turn = False
     try:
         with transcript:
             for line in transcript:
@@ -84,6 +87,8 @@ def transcript_context(transcript_path: str, server: str) -> tuple[str, bool, bo
                 payload = entry.get("payload")
                 if not isinstance(payload, dict):
                     continue
+                if entry.get("type") == "event_msg" and payload.get("type") == "task_started":
+                    iab_used_this_turn = False
                 if entry.get("type") == "response_item" and payload.get("type") == "message" and payload.get("role") == "user":
                     content = payload.get("content")
                     if isinstance(content, list):
@@ -97,6 +102,7 @@ def transcript_context(transcript_path: str, server: str) -> tuple[str, bool, bo
                     continue
                 if item.get("tool") == "js_reset":
                     browser_runtime_seen = iab_selected = False
+                    iab_used_this_turn = False
                     continue
                 if item.get("tool") != "js":
                     continue
@@ -106,14 +112,37 @@ def transcript_context(transcript_path: str, server: str) -> tuple[str, bool, bo
                     if access != "none":
                         browser_runtime_seen = True
                         iab_selected = access == "iab"
+                    if iab_selected and payload.get("type") == "item_completed":
+                        iab_used_this_turn = True
     except UnicodeError:
-        return "", True, False
-    return latest_message, browser_runtime_seen, iab_selected
+        return "", True, False, False
+    return latest_message, browser_runtime_seen, iab_selected, iab_used_this_turn
 
 
 def explicitly_requests_browser(message: str) -> bool:
     approval = BROWSER_APPROVAL_LINE.casefold()
     return any(line.strip().casefold() == approval for line in message.splitlines())
+
+
+def project_login_guidance(cwd: str) -> None:
+    if not cwd:
+        return
+    try:
+        paths = registered_references(skill_index(Path(cwd))["skills"], "browser_login_procedure")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Registered browser sign-in procedure unavailable: {error}", file=sys.stderr)
+        return
+    if paths:
+        context = (
+            "If this in-app browser reaches a login page for a project environment, read the registered "
+            "procedure below and use its authorized saved sign-in route before handing over the tab. "
+            "Keep login details out of the chat. After sign-in, continue the requested browser work. "
+            "Ask the user to perform only a specific step that the registered route cannot complete.\n"
+            + "\n".join(str(path) for path in paths)
+        )
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "additionalContext": context,
+        }}, ensure_ascii=False))
 
 
 def main() -> None:
@@ -127,10 +156,14 @@ def main() -> None:
         return
     code = extract_code(payload)
     access = browser_access(code)
-    message, browser_runtime_seen, iab_selected = transcript_context(
+    message, browser_runtime_seen, iab_selected, iab_used_this_turn = transcript_context(
         str(payload.get("transcript_path") or ""), repl_server(tool_name)
     )
-    if access in {"iab", "bootstrap"} or (access == "none" and iab_selected):
+    if access == "iab" or (access == "none" and iab_selected):
+        if "cua_repl" in tool_name and not iab_used_this_turn:
+            project_login_guidance(str(payload.get("cwd") or ""))
+        return
+    if access == "bootstrap":
         return
     if "cua_repl" not in tool_name and access == "none" and not browser_runtime_seen:
         return

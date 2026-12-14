@@ -128,19 +128,19 @@ def terminology_paths(cwd: Path, request: str = '', registry: Path | None = None
     if targets:
         matches = [directory for directory in data if origin_repository(directory) in targets]
         checkout = matches[0] if len(matches) == 1 else None
-    return terminology_files([skill_entry(name) for name in data.get(checkout, [])])
+    return registered_references([skill_entry(name) for name in data.get(checkout, [])], 'writing_terminology')
 
 
-def terminology_files(entries: list[dict[str, str]]) -> list[Path]:
+def registered_references(entries: list[dict[str, str]], field: str) -> list[Path]:
     paths = []
     for entry in entries:
         for line in entry['metadata'].splitlines():
             key, _, value = line.strip().partition(':')
-            if key == 'writing_terminology':
+            if key == field:
                 root = Path(entry['path']).parent.resolve()
                 path = (root/value.strip()).resolve()
                 if not path.is_relative_to(root) or not path.is_file():
-                    raise ValueError('Registered writing terminology must be an existing file inside its skill')
+                    raise ValueError(f'Registered {field} must be an existing file inside its skill')
                 if path not in paths:
                     paths.append(path)
     return paths
@@ -162,15 +162,23 @@ def render_context(cwd: str | None, request: str = '') -> str:
         terminology = ''
         if TERMINOLOGY_SNAPSHOT not in os.environ:
             paths = (terminology_paths(Path(cwd), request) if REQUEST_REPOSITORY.search(request)
-                     else terminology_files(index['skills']))
+                     else registered_references(index['skills'], 'writing_terminology'))
             terminology = terminology_context(paths)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f'External project skill index unavailable: {error}', file=sys.stderr)
         return 'External project skills for this checkout are unavailable; earlier checkout indexes do not apply.'
+    guidance = ''
+    if index['skills']:
+        guidance = (
+            '\n\nUse the relevant listed skill and its linked procedures for this project. '
+            'For project environments, try the registered sign-in procedure when it is available and authorized '
+            'before asking the user to sign in or handing over the browser for authentication. '
+            'If a step needs the user, explain the specific step and why.'
+        )
     return (
         'External project skills for the current checkout (replaces any earlier checkout index). '
-        'Read relevant listed SKILL.md files when choosing project procedures; other projects are not included:\n'
-        + json.dumps(index, ensure_ascii=False) + ('\n\n' + terminology if terminology else '')
+        'Other projects are not included:\n'
+        + json.dumps(index, ensure_ascii=False) + guidance + ('\n\n' + terminology if terminology else '')
     )
 
 

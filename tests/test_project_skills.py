@@ -108,8 +108,10 @@ class ProjectSkillsTests(unittest.TestCase):
             with patch.object(skills, 'common_directory', return_value='/git/unregistered'):
                 second = skills.render_context(str(self.root))
         self.assertIn('verify-a', first)
+        self.assertIn('try the registered sign-in procedure', first)
         self.assertIn('"skills": []', second)
         self.assertNotIn('verify-a', second)
+        self.assertNotIn('try the registered sign-in procedure', second)
 
     def test_unavailable_index_does_not_reuse_other_project(self):
         self.registry.write_text('not-json')
@@ -118,6 +120,41 @@ class ProjectSkillsTests(unittest.TestCase):
         self.assertIn('unavailable', context)
         self.assertNotIn('verify-a', context)
         self.assertNotIn('verify-b', context)
+
+    def test_browser_hook_supplies_login_procedure_when_each_turn_uses_iab(self):
+        common = skills.common_directory(ROOT)
+        self.a.write_text(self.a.read_text().replace(
+            '---\nPRIVATE BODY', 'metadata:\n  browser_login_procedure: login.md\n---\nPRIVATE BODY'))
+        login = self.a.with_name('login.md')
+        login.write_text('Use the existing project sign-in procedure.')
+        self.registry.write_text(json.dumps({common: [str(self.a)], '/git/b': [str(self.b)]}))
+        transcript = self.root / 'browser.jsonl'
+        select_iab = 'let tab = await cua.createBrowserTab("iab", "https://test.example");'
+        transcript.write_text('')
+        env = dict(os.environ, CODEX_PROJECT_SKILLS_REGISTRY=str(self.registry))
+
+        def run(code, cwd=ROOT):
+            payload = {'hook_event_name': 'PreToolUse', 'cwd': str(cwd),
+                       'transcript_path': str(transcript), 'tool_name': 'mcp__cua_repl__js',
+                       'tool_input': {'code': code}}
+            return subprocess.run(['python3', str(HOOK_DIR / 'browser-policy.py')],
+                                  input=json.dumps(payload), text=True, capture_output=True, env=env, check=True)
+
+        def check_guidance(result):
+            hook_output = json.loads(result.stdout)['hookSpecificOutput']
+            self.assertEqual(hook_output['hookEventName'], 'PreToolUse')
+            self.assertIn(str(login.resolve()), hook_output['additionalContext'])
+            self.assertNotIn('permissionDecision', hook_output)
+
+        check_guidance(run(select_iab))
+        self.assertEqual(run(select_iab, self.root).stdout, '')
+        completed = {'type': 'event_msg', 'payload': {'type': 'item_completed', 'item': {
+            'type': 'McpToolCall', 'server': 'cua_repl', 'tool': 'js', 'arguments': {'code': select_iab}}}}
+        transcript.write_text(json.dumps(completed) + '\n')
+        self.assertEqual(run('await tab.getAXState();').stdout, '')
+        with transcript.open('a') as stream:
+            stream.write(json.dumps({'type': 'event_msg', 'payload': {'type': 'task_started'}}) + '\n')
+        check_guidance(run('await tab.getAXState();'))
 
     def test_real_runtime_hook_delivers_index_and_restores_it_after_compaction(self):
         common = skills.common_directory(ROOT)
