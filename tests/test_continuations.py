@@ -46,7 +46,9 @@ class ContinuationsTests(unittest.TestCase):
                 self.assertEqual(c.dispatch(ci, self.root, 'codex', 3)[0]['status'], 'queued')
                 self.assertEqual(c.dispatch(ci, self.root, 'codex', 3), [])
                 queue.assert_called_once()
-                banner.assert_called_once()
+                banner.assert_called_once_with(
+                    '監視中の処理の結果を、元のCodexチャットに保存しました。',
+                    url='https://github.com/example/project/actions/runs/41')
             self.assertEqual(self.row(ident)['result'], result)
             self.assertEqual(self.row(ident)['status'], 'queued')
 
@@ -85,6 +87,10 @@ class ContinuationsTests(unittest.TestCase):
             with patch.object(ci, 'gh', side_effect=replies):
                 self.assertEqual(c.collect(ci, self.root), 1)
             self.assertEqual(self.row(ident)['result'], 'cancelled' if state == 'CLOSED' else 'failure')
+            with patch.object(ci, 'queue_message'), patch.object(ci, 'notify') as banner:
+                self.assertEqual(c.dispatch(ci, self.root, 'codex', 3)[0]['status'], 'queued')
+            path = 'pull/7' if state == 'CLOSED' else 'actions/runs/41'
+            self.assertEqual(banner.call_args.kwargs, {'url': f'https://github.com/example/project/{path}'})
 
     def test_wrong_deployment_environment_or_sha_does_not_finish(self):
         ident = self.register('deployment', pr=7, workflow='.github/workflows/deploy.yml', environment='test')

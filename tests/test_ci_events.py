@@ -5,13 +5,15 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 FILE = Path(__file__).resolve().parents[1]/'codex/ci/ci_events.py'
 spec = importlib.util.spec_from_file_location('ci_events', FILE)
 ci = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci)
+import watch_health
+
 desktop_notify = ci.notify
 
 
@@ -89,7 +91,7 @@ class CiEventsTests(unittest.TestCase):
             self.assertIn('マージ可能', queue.call_args.args[-1])
             self.git.assert_not_called()
             self.notifications.assert_called_once_with('PR #7 · PRがマージ可能になりました。 元のCodexチャットに保存しました。',
-                                                       title='CI監視')
+                                                       title='CI監視', url='https://github.com/example/project/pull/7')
         self.assertEqual(self.accept(success)['accepted'], 0)
 
     def test_deploy_uses_successful_job_target_and_keeps_original_binding_after_merge(self):
@@ -109,9 +111,11 @@ class CiEventsTests(unittest.TestCase):
                 {'id': 113, 'name': 'publish', 'conclusion': 'success', 'completed_at': '2026-01-01T01:00:00Z'},
             ]},
         ]
-        ci.gh_output.side_effect = [f'Serving {deployed}', 'ahead\n']
+        ci.gh_output.side_effect = [f'\x1b[32mServing {deployed}\x1b[0m', 'ahead\n']
         self.assertEqual(ci.collect(self.root)['accepted'], 1)
         self.assertEqual(ci.collect(self.root)['accepted'], 0)
+        ci.gh_output.assert_any_call('api', 'repos/example/project/actions/jobs/113/logs',
+                                     '--allow-escape-sequences')
         ci.gh_output.assert_any_call('api', f'repos/example/project/compare/{merged}...{deployed}', '--jq', '.status')
         with patch.object(ci, 'queue_message') as queue:
             self.assertEqual(ci.dispatch(self.root, 'codex')[0]['status'], 'notified')
@@ -159,23 +163,24 @@ class CiEventsTests(unittest.TestCase):
             self.assertEqual(self.notifications.call_count, 2)
             self.notifications.assert_any_call(
                 'PR #7 · integrationへのデプロイが完了し、このPRの変更が含まれました。 元のCodexチャットに保存しました。',
-                title='デプロイ通知')
+                title='デプロイ通知', url='https://github.com/Example/Project/actions/runs/45/job/50')
             self.notifications.assert_any_call('PR #8 · integrationへのデプロイが完了し、このPRの変更が含まれました。',
-                                                title='デプロイ通知')
+                                                title='デプロイ通知', url='https://github.com/example/project/actions/runs/45/job/50')
             self.assertEqual(ci.collect(self.root)['accepted'], 0)
             self.assertEqual(ci.dispatch(self.root, 'codex'), [])
             self.assertEqual(self.notifications.call_count, 2)
 
     def test_bound_deployment_still_announces_when_chat_queue_cannot_be_confirmed(self):
+        url = 'https://github.com/example/project/actions/runs/45/job/50'
         with ci.database(self.root) as db:
             ci.milestones.save_notice(db, 'example/project', 7, self.sha,
-                                      'deployment_complete', environment='integration')
+                                      'deployment_complete', environment='integration', url=url)
         with patch.object(ci, 'queue_message', side_effect=ci.MonitorError('queue error', retryable=False)):
             self.assertEqual(ci.dispatch(self.root, 'codex')[0]['status'], 'failed')
             self.assertEqual(ci.dispatch(self.root, 'codex'), [])
         self.notifications.assert_called_once_with(
             'PR #7 · integrationへのデプロイが完了し、このPRの変更が含まれました。 '
-            '元のCodexチャットへの保存結果を確認できません。', title='デプロイ通知')
+            '元のCodexチャットへの保存結果を確認できません。', title='デプロイ通知', url=url)
 
     def test_desktop_source_saves_cursor_and_deduplicates_events(self):
         (self.root/'desktop-sources.json').write_text(json.dumps({'example': {
@@ -330,6 +335,76 @@ class CiEventsTests(unittest.TestCase):
         dispatch.assert_not_called()
         self.notifications.assert_called_once()
 
+    def test_deploy_log_failure_keeps_other_jobs_and_queued_notices_moving(self):
+        merged_at = '2026-01-01T00:00:00Z'
+        completed_at = '2026-01-01T01:00:00Z'
+        (self.root/'deployment-sources.json').write_text(json.dumps({'example/project': {
+            'branch': 'integration', 'workflow': 'deploy.yml', 'job': 'publish',
+            'sha_pattern': r'Serving ([a-f0-9]{40})',
+        }}))
+        self.pr.update(isDraft=False, mergeable='MERGEABLE', mergeStateStatus='CLEAN')
+        with ci.database(self.root) as db:
+            ci.milestones.watch_deployment(db, 'example/project', 8, self.sha, merged_at)
+        jobs = [dict(id=job, name='publish', conclusion='success', completed_at=completed_at)
+                for job in (50, 51)]
+        self.api.side_effect = [[{'workflow_runs': []}],
+                                {'workflow_runs': [{'id': 45, 'updated_at': completed_at}]},
+                                {'jobs': jobs}]
+        ci.gh_output.side_effect = [ci.github_error(1, 'HTTP 503'), f'Serving {self.sha}']
+        with patch.object(ci, 'queue_message') as queue:
+            result = ci.watch_cycle(self.root, 'codex', 3)
+        self.assertEqual(result['collection']['accepted'], 2)
+        self.assertEqual({row['number']: row['status'] for row in result['deliveries']},
+                         {7: 'notified', 8: 'notified'})
+        self.assertEqual(len(result['issues']), 1)
+        self.assertIn('job 50', result['issues'][0]['source'])
+        self.assertFalse(result['issues'][0]['stopped'])
+        queue.assert_called_once()
+        with ci.database(self.root) as db:
+            self.assertEqual([row['job'] for row in db.execute('SELECT job FROM deployment_jobs')], [51])
+
+    def test_poll_alerts_once_across_changing_errors_and_announces_recovery(self):
+        self.read.side_effect = [
+            ci.github_error(1, 'HTTP 503'), ci.github_error(1, 'unknown read error'),
+            ci.github_error(1, 'HTTP 429'), ci.github_error(1, 'HTTP 503'), self.pr,
+        ]
+        self.api.return_value = [{'workflow_runs': []}]
+        for count in range(1, 5):
+            result = ci.watch_cycle(self.root, 'codex', 3)
+            self.assertEqual(result['issues'][0]['failures'], count)
+            self.assertEqual(self.notifications.call_count, int(count >= 3))
+        self.assertEqual(self.notifications.call_args.kwargs, {'title': 'CI監視の異常'})
+        self.assertNotIn('issues', ci.watch_cycle(self.root, 'codex', 3))
+        self.assertEqual(self.notifications.call_count, 2)
+        self.assertIn('復旧', self.notifications.call_args.args[0])
+        with ci.database(self.root) as db:
+            self.assertFalse(db.execute('SELECT 1 FROM health').fetchall())
+
+    def test_permission_error_pauses_only_affected_read_and_retries_failed_alert(self):
+        self.api.return_value = [{'workflow_runs': []}]
+        with ci.database(self.root) as db:
+            db.execute('INSERT INTO bindings SELECT repo,8,thread,cwd,branch,remote,active FROM bindings')
+        self.read.reset_mock()
+        self.read.side_effect = [ci.github_error(1, 'HTTP 403'), self.pr, self.pr]
+        self.notifications.side_effect = [False, True]
+        paused = {}
+        result = ci.watch_cycle(self.root, 'codex', 3, paused)
+        self.assertTrue(result['issues'][0]['stopped'])
+        self.assertIn('#7', self.notifications.call_args.args[0])
+        self.assertNotIn('issues', ci.watch_cycle(self.root, 'codex', 3, paused))
+        self.assertEqual([call.args[1] for call in self.read.call_args_list], [7, 8, 8])
+        self.assertEqual(self.notifications.call_count, 2)
+        with ci.database(self.root) as db:
+            self.assertEqual(db.execute('SELECT notified FROM health').fetchone()['notified'], 1)
+
+    def test_permission_stop_gets_its_own_alert_after_a_transient_alert(self):
+        self.read.side_effect = [ci.github_error(1, 'HTTP 503'), ci.github_error(1, 'HTTP 403')]
+        paused = {}
+        ci.watch_cycle(self.root, 'codex', 1, paused)
+        ci.watch_cycle(self.root, 'codex', 1, paused)
+        self.assertEqual(self.notifications.call_count, 2)
+        self.assertIn('停止', self.notifications.call_args.args[0])
+
     def test_log_download_failure_remains_pending_and_recovers_before_queueing(self):
         self.accept()
         with patch.object(ci,'gh_output',side_effect=[ci.github_error(1,'HTTP 503'), 'failure log']), \
@@ -339,18 +414,30 @@ class CiEventsTests(unittest.TestCase):
             self.assertEqual(ci.dispatch(self.root,'codex')[0]['status'],'queued')
             self.assertEqual([call.args[0][1] for call in run.call_args_list],['queue'])
 
-    def test_desktop_delivery_saves_then_displays_a_banner_without_opening_a_chat(self):
+    def test_desktop_delivery_saves_then_displays_a_silent_link_to_the_ci_run(self):
         self.accept()
         okay = subprocess.CompletedProcess([],0,'','')
         with patch.object(ci, 'notify', wraps=desktop_notify), \
+                patch.object(ci.shutil, 'which', return_value='/fixture/terminal-notifier'), \
                 patch.object(ci.subprocess, 'run', return_value=okay) as run:
             self.assertEqual(ci.dispatch(self.root, 'codex')[0]['status'], 'queued')
             self.assertEqual(ci.dispatch(self.root, 'codex'), [])
         commands = [call.args[0] for call in run.call_args_list]
-        self.assertEqual([command[0] for command in commands], ['codex', 'osascript'])
-        self.assertIn('display notification', commands[1][2])
-        self.assertIn('PR #7', commands[1][3])
-        self.assertEqual(commands[1][4], 'CI監視')
+        self.assertEqual([command[0] for command in commands], ['codex', '/fixture/terminal-notifier'])
+        self.assertEqual(commands[1][1:3], ['-title', 'CI監視'])
+        self.assertIn('PR #7', commands[1][4])
+        self.assertEqual(commands[1][5:], ['-open', 'https://github.com/example/project/actions/runs/44'])
+
+    def test_plain_notification_can_show_a_link_when_clickable_notifier_is_unavailable(self):
+        url = 'https://github.com/example/project/pull/7'
+        with patch.object(ci.shutil, 'which', return_value=None), \
+                patch.object(ci.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run:
+            self.assertTrue(desktop_notify('Example choice', url=url))
+            self.assertTrue(desktop_notify('Unsafe choice', url='file:///tmp/example'))
+        plain, ignored = [call.args[0] for call in run.call_args_list]
+        self.assertNotIn('sound name', plain[2])
+        self.assertEqual(plain[3], 'Example choice\n'+url)
+        self.assertEqual(ignored[3], 'Unsafe choice')
 
     def test_uncertain_native_queue_failure_notifies_instead_of_sending_twice(self):
         self.accept()
@@ -367,6 +454,24 @@ class CiEventsTests(unittest.TestCase):
         self.assertTrue(result['state_unavailable'])
         self.assertTrue(result['stopped'])
         self.notifications.assert_called_once()
+
+    def test_independent_health_check_notices_missing_progress_and_then_recovery(self):
+        announce = Mock(side_effect=[False, True, True])
+        self.assertFalse(watch_health.check(self.root, 180, 100, announce)['stalled'])
+        self.assertFalse(watch_health.check(self.root, 180, 260, announce)['stalled'])
+        announce.assert_not_called()
+        self.assertEqual(watch_health.check(self.root, 180, 280, announce),
+                         {'stalled': True, 'alerted': False})
+        self.assertEqual(watch_health.check(self.root, 180, 340, announce),
+                         {'stalled': True, 'alerted': True})
+        self.assertTrue(watch_health.check(self.root, 180, 400, announce)['stalled'])
+        self.assertEqual(announce.call_count, 2)
+        self.assertEqual(announce.call_args.kwargs, {})
+        (self.root/'watch-heartbeat').touch()
+        self.assertEqual(watch_health.check(self.root, 180, 460, announce),
+                         {'stalled': False, 'alerted': False})
+        self.assertIn('再開', announce.call_args.args[0])
+        self.assertEqual(announce.call_args.kwargs, {})
 
 
 if __name__ == '__main__':

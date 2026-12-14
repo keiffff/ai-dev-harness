@@ -590,6 +590,8 @@ class WrapperTests(unittest.TestCase):
             env = dict(os.environ, PATH=tmp+os.pathsep+os.environ.get('PATH',''),
                        CODEX_CI_EVENTS_SCRIPT=str(recorder), CODEX_THREAD_ID='fixture-thread',
                        CI_TEST_CALLS=str(root/'calls'), CI_TEST_BIND=str(root/'binding'))
+            env.pop('ORCA_STRUCTURED_SESSION', None)
+            env.pop('ORCA_AGENT_SESSION_ID', None)
             for exit_code in ('0', '1'):
                 env['CI_TEST_EXIT'] = exit_code
                 result = subprocess.run([str(script),'--confirm-user-requested','pr','create'],
@@ -600,7 +602,16 @@ class WrapperTests(unittest.TestCase):
                 self.assertEqual(args[:5],['bind','--pr-url','https://github.com/example/project/pull/7','--thread','fixture-thread'])
                 if exit_code=='1':
                     self.assertIn('PR was created',result.stderr)
-            self.assertEqual((root/'calls').read_text().splitlines(),['write','write'])
+            env.update(CI_TEST_EXIT='0', ORCA_STRUCTURED_SESSION='1')
+            for session in ('fixture-orca-session', ''):
+                env['ORCA_AGENT_SESSION_ID'] = session
+                result = subprocess.run([str(script),'--confirm-user-requested','pr','create'],
+                                        env=env,cwd=root,text=True,capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args = json.loads((root/'binding').read_text())
+                self.assertNotIn('--thread', args)
+                self.assertEqual(args[3:5], ['--orca-session', session] if session else ['--cwd', str(root.resolve())])
+            self.assertEqual((root/'calls').read_text().splitlines(), ['write'] * 4)
 
     def test_github_pr_and_issue_operations_require_confirmation_and_reject_other_command_families(self):
         script = ROOT / 'wrappers' / 'bin' / 'gh-user-approved.example'

@@ -12,22 +12,35 @@ import sys
 import uuid
 from urllib.parse import quote
 
+import orca_delivery
+
 COMMANDS = ('wait-run', 'wait-deploy', 'run-local', '_worker', 'finish', 'cancel-wait')
+WAIT_TABLES = ('waits', 'orca_waits')
 _workers = []
 
 
 def schema(db):
-    db.execute('''CREATE TABLE IF NOT EXISTS waits (
-        id TEXT PRIMARY KEY, kind TEXT NOT NULL, thread TEXT NOT NULL, cwd TEXT NOT NULL,
-        request TEXT NOT NULL, next_action TEXT NOT NULL, config TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'waiting', result TEXT, evidence TEXT,
-        worker_pid INTEGER, detail TEXT NOT NULL DEFAULT '')''')
+    for table in WAIT_TABLES:
+        db.execute(f'''CREATE TABLE IF NOT EXISTS {table} (
+            id TEXT PRIMARY KEY, kind TEXT NOT NULL, thread TEXT NOT NULL, cwd TEXT NOT NULL,
+            request TEXT NOT NULL, next_action TEXT NOT NULL, config TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'waiting', result TEXT, evidence TEXT,
+            worker_pid INTEGER, detail TEXT NOT NULL DEFAULT '')''')
+
+
+def get_wait(db, ident):
+    for table in WAIT_TABLES:
+        row = db.execute(f'SELECT * FROM {table} WHERE id=?', (ident,)).fetchone()
+        if row is not None:
+            return table, row
+    return 'waits', None
 
 
 def arguments(subs):
     for name in ('wait-run', 'wait-deploy', 'run-local'):
         p = subs.add_parser(name, help='Register an original-request continuation; no model runs while waiting.')
-        p.add_argument('--thread', default=os.environ.get('CODEX_THREAD_ID'))
+        p.add_argument('--thread', default=orca_delivery.default_codex_thread())
+        p.add_argument('--orca-session', help='Explicit local Claude chat ID for desktop-only results.')
         p.add_argument('--cwd', type=Path, default=Path.cwd())
         p.add_argument('--request-file', type=Path, required=True, help='Original user request, not a rewritten plan.')
         p.add_argument('--next', required=True, dest='next_action', help='Already requested work to continue.')
@@ -49,6 +62,7 @@ def arguments(subs):
         p.add_argument('--id', required=True)
         if name == 'finish':
             p.add_argument('--result-file', type=Path, required=True)
+            p.add_argument('--orca-session', help='Confirm the local Claude chat that owns this wait.')
 
 
 def worker_alive(path):
@@ -60,10 +74,15 @@ def worker_alive(path):
         return False
 
 
-def register(ci, root, kind, thread, cwd, request, next_action, config):
-    if not thread or not re.fullmatch(r'[0-9a-fA-F-]{36}', thread):
-        raise ValueError('An explicit original Codex thread UUID is required.')
+def register(ci, root, kind, thread, cwd, request, next_action, config, *, orca_session=None):
     cwd = Path(cwd).resolve(strict=True)
+    table = 'waits'
+    if orca_session is not None:
+        target = orca_delivery.verify(orca_session, cwd)
+        table, thread = 'orca_waits', target['session']
+        config['orca'] = target
+    elif not thread or not re.fullmatch(r'[0-9a-fA-F-]{36}', thread):
+        raise ValueError('An explicit original Codex thread UUID is required.')
     if not request.strip() or not next_action.strip():
         raise ValueError('The original request and its already requested continuation are required.')
     # Store the checkout identity when one exists; never change it during a wakeup.
@@ -74,71 +93,84 @@ def register(ci, root, kind, thread, cwd, request, next_action, config):
             ('remote', ('remote', 'get-url', 'origin')))}
     ident = str(uuid.uuid4())
     with ci.database(root) as db:
-        db.execute('INSERT INTO waits(id,kind,thread,cwd,request,next_action,config) VALUES (?,?,?,?,?,?,?)',
+        db.execute(f'INSERT INTO {table}(id,kind,thread,cwd,request,next_action,config) VALUES (?,?,?,?,?,?,?)',
                    (ident, kind, thread, str(cwd), request, next_action, json.dumps(config)))
     return ident
 
 
 def ready(ci, root, ident, result, evidence):
     with ci.database(root) as db:
-        return db.execute("UPDATE waits SET status='ready',result=?,evidence=? WHERE id=? AND status='waiting'",
+        table, _ = get_wait(db, ident)
+        return db.execute(f"UPDATE {table} SET status='ready',result=?,evidence=? WHERE id=? AND status='waiting'",
                           (result, json.dumps(evidence), ident)).rowcount
 
 
-def collect(ci, root):
+def collect(ci, root, poll=None, *, local_only=False):
     _workers[:] = [p for p in _workers if p.poll() is None]
     with ci.database(root) as db:
-        entries = [dict(r) for r in db.execute("SELECT * FROM waits WHERE status='waiting'")]
+        entries = [dict(r) for table in WAIT_TABLES
+                   for r in db.execute(f"SELECT * FROM {table} WHERE status='waiting'")]
+    poll = poll or ci.read_source
     accepted = 0
     for row in entries:
-        cfg = json.loads(row['config'])
+        name = f'処理結果の監視 {row["id"]}'
         if row['kind'] == 'local':
-            if not worker_alive(cfg['lock_file']):
-                accepted += ready(ci, root, row['id'], 'interrupted',
-                                  {'reason': 'Managed worker disappeared before recording a result.', 'log_file': cfg['log_file']})
-            continue
-        repo = cfg['repo']
-        if row['kind'] == 'deployment':
-            pr = ci.gh('pr', 'view', str(cfg['pr']), '--repo', repo, '--json', 'state,mergeCommit')
-            if pr['state'] == 'CLOSED':
-                accepted += ready(ci, root, row['id'], 'cancelled', {'reason': 'PR closed without merge.'})
-                continue
-            if pr['state'] != 'MERGED':
-                continue
-            sha = pr['mergeCommit']['oid']
-            pages = ci.gh('api', f'repos/{repo}/actions/runs?head_sha={sha}&per_page=100', '--paginate', '--slurp')
-            runs = [r for p in pages for r in p['workflow_runs']
-                    if r['head_sha'] == sha and r['path'].split('@')[0] == cfg['workflow']]
-            if not runs:
-                continue
-            run = max(runs, key=lambda r: (r['id'], r.get('run_attempt', 1)))
-            # Only a deployment with the specified environment and matching SHA establishes reflection.
-            environment = quote(cfg['environment'], safe='')
-            deployments = ci.gh('api', f'repos/{repo}/deployments?sha={sha}&environment={environment}&per_page=100',
-                                '--paginate', '--slurp')
-            deployments = [d for page in deployments for d in page
-                           if d['sha'] == sha and d['environment'] == cfg['environment']]
-            deployment = max(deployments, key=lambda d: d['id']) if deployments else None
-            statuses = ci.gh('api', f'repos/{repo}/deployments/{deployment["id"]}/statuses') if deployment else []
-            if run['status'] == 'completed' and run['conclusion'] == 'success':
-                if not statuses or statuses[0]['state'] in ('queued', 'pending', 'in_progress'):
-                    continue
-                result = 'success' if statuses[0]['state'] == 'success' else 'failure'
-            elif run['status'] != 'completed':
-                continue
-            else:
-                result = run['conclusion'] or 'unknown'
-            evidence = {'run': run, 'deployment': deployment, 'deployment_status': statuses[:1]}
-        else:
-            run = ci.gh('api', f'repos/{repo}/actions/runs/{cfg["run_id"]}')
-            if run['id'] != cfg['run_id'] or run['head_sha'] != cfg['sha']:
-                raise ValueError('The registered run identity changed.')
-            if run['status'] != 'completed':
-                continue
-            result = run['conclusion'] or 'unknown'
-            evidence = {'run': run}
-        accepted += ready(ci, root, row['id'], result, evidence)
+            accepted += poll(name, collect_local, ci, root, row) or 0
+        elif not local_only:
+            accepted += poll(name, collect_remote, ci, root, row) or 0
     return accepted
+
+
+def collect_local(ci, root, row):
+    cfg = json.loads(row['config'])
+    if worker_alive(cfg['lock_file']):
+        return 0
+    return ready(ci, root, row['id'], 'interrupted',
+                 {'reason': 'Managed worker disappeared before recording a result.', 'log_file': cfg['log_file']})
+
+
+def collect_remote(ci, root, row):
+    cfg = json.loads(row['config'])
+    repo = cfg['repo']
+    if row['kind'] == 'deployment':
+        pr = ci.gh('pr', 'view', str(cfg['pr']), '--repo', repo, '--json', 'state,mergeCommit')
+        if pr['state'] == 'CLOSED':
+            return ready(ci, root, row['id'], 'cancelled', {'reason': 'PR closed without merge.'})
+        if pr['state'] != 'MERGED':
+            return 0
+        sha = pr['mergeCommit']['oid']
+        pages = ci.gh('api', f'repos/{repo}/actions/runs?head_sha={sha}&per_page=100', '--paginate', '--slurp')
+        runs = [r for p in pages for r in p['workflow_runs']
+                if r['head_sha'] == sha and r['path'].split('@')[0] == cfg['workflow']]
+        if not runs:
+            return 0
+        run = max(runs, key=lambda r: (r['id'], r.get('run_attempt', 1)))
+        # Only a deployment with the specified environment and matching SHA establishes reflection.
+        environment = quote(cfg['environment'], safe='')
+        deployments = ci.gh('api', f'repos/{repo}/deployments?sha={sha}&environment={environment}&per_page=100',
+                            '--paginate', '--slurp')
+        deployments = [d for page in deployments for d in page
+                       if d['sha'] == sha and d['environment'] == cfg['environment']]
+        deployment = max(deployments, key=lambda d: d['id']) if deployments else None
+        statuses = ci.gh('api', f'repos/{repo}/deployments/{deployment["id"]}/statuses') if deployment else []
+        if run['status'] == 'completed' and run['conclusion'] == 'success':
+            if not statuses or statuses[0]['state'] in ('queued', 'pending', 'in_progress'):
+                return 0
+            result = 'success' if statuses[0]['state'] == 'success' else 'failure'
+        elif run['status'] != 'completed':
+            return 0
+        else:
+            result = run['conclusion'] or 'unknown'
+        evidence = {'run': run, 'deployment': deployment, 'deployment_status': statuses[:1]}
+    else:
+        run = ci.gh('api', f'repos/{repo}/actions/runs/{cfg["run_id"]}')
+        if run['id'] != cfg['run_id'] or run['head_sha'] != cfg['sha']:
+            raise ValueError('The registered run identity changed.')
+        if run['status'] != 'completed':
+            return 0
+        result = run['conclusion'] or 'unknown'
+        evidence = {'run': run}
+    return ready(ci, root, row['id'], result, evidence)
 
 
 def prompt(root, row, checkout_changed):
@@ -161,25 +193,37 @@ def prompt(root, row, checkout_changed):
                                 'finish', '--id', row['id'], '--result-file', '<actual-result-file>']}, ensure_ascii=False))
 
 
-def dispatch(ci, root, codex, alert_after):
+def dispatch(ci, root, codex, alert_after, *, local_only=False):
     with ci.database(root) as db:
-        entries = [dict(r) for r in db.execute("SELECT * FROM waits WHERE status IN ('ready','queued_not_opened')")]
+        entries = [(table, dict(r)) for table in WAIT_TABLES for r in db.execute(
+            f"SELECT * FROM {table} WHERE status IN ('ready','queued_not_opened') AND (?=0 OR kind='local')",
+            (local_only,))]
     results = []
-    for row in entries:
+    for table, row in entries:
+        orca = table == 'orca_waits'
         with ci.database(root) as db:
-            if not db.execute("UPDATE waits SET status='dispatching' WHERE id=? AND status=?",
+            if not db.execute(f"UPDATE {table} SET status='dispatching' WHERE id=? AND status=?",
                               (row['id'], row['status'])).rowcount:
                 continue
         accepted = row['status'] == 'queued_not_opened'
         status, detail = 'failed', ''
         key = 'wait:'+row['id']
+        options = {}
         try:
+            cfg = json.loads(row['config'])
+            if row['kind'] != 'local':
+                run = (json.loads(row['evidence'] or '{}').get('run') or {}).get('id')
+                if row['kind'] == 'run' and run is None:
+                    run = cfg.get('run_id')
+                if isinstance(run, int):
+                    options['url'] = f'https://github.com/{cfg["repo"]}/actions/runs/{run}'
+                elif 'pr' in cfg:
+                    options['url'] = f'https://github.com/{cfg["repo"]}/pull/{cfg["pr"]}'
             if not accepted:
-                cfg = json.loads(row['config'])
                 checkout_changed = False
                 for name, args in (('head', ('rev-parse', 'HEAD')), ('branch', ('branch', '--show-current')),
                                    ('remote', ('remote', 'get-url', 'origin'))):
-                    if 'checkout' in cfg and ci.git(row['cwd'], *args) != cfg['checkout'][name]:
+                    if not orca and 'checkout' in cfg and ci.git(row['cwd'], *args) != cfg['checkout'][name]:
                         checkout_changed = True
                 folder = Path(root)/'evidence'
                 folder.mkdir(exist_ok=True, mode=0o700)
@@ -187,27 +231,37 @@ def dispatch(ci, root, codex, alert_after):
                 target = folder/('wait-'+row['id']+'.json')
                 with os.fdopen(os.open(target, os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600), 'w') as stream:
                     stream.write(evidence)
-                ci.queue_message(codex, row['thread'], row['cwd'], prompt(root, row, checkout_changed))
-            status = 'queued'
+                if not orca:
+                    ci.queue_message(codex, row['thread'], row['cwd'], prompt(root, row, checkout_changed))
+            if orca:
+                shown = ci.notify(
+                    f'監視中の処理の結果を保存しました。待機 ID {row["id"][:8]}', **options
+                )
+                status = 'notified' if shown else 'notice_failed'
+                detail = '' if shown else 'The result is saved, but desktop notification could not be confirmed.'
+            else:
+                status = 'queued'
         except ci.MonitorError as exc:
             status = 'ready' if exc.retryable else 'failed'
             detail = str(exc)
-            ci.report_problem(root, key, detail, alert_after if exc.retryable else 1)
+            ci.report_problem(root, key, detail, alert_after if exc.retryable else 1, **options)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             detail = type(exc).__name__+': Continuation delivery could not finish.'
-            ci.report_problem(root, key, detail, 1)
+            ci.report_problem(root, key, detail, 1, **options)
         with ci.database(root) as db:
-            db.execute("UPDATE waits SET status=?,detail=? WHERE id=? AND status='dispatching'", (status, detail, row['id']))
+            db.execute(f"UPDATE {table} SET status=?,detail=? WHERE id=? AND status='dispatching'",
+                       (status, detail, row['id']))
         if status == 'queued':
             ci.recovered(root, key)
-            ci.notify('監視中の処理の結果を、元のCodexチャットに保存しました。')
+            ci.notify('監視中の処理の結果を、元のCodexチャットに保存しました。', **options)
         results.append({'wait_id': row['id'], 'status': status})
     return results
 
 
 def worker(ci, root, ident):
     with ci.database(root) as db:
-        row = dict(db.execute('SELECT * FROM waits WHERE id=?', (ident,)).fetchone())
+        _, result = get_wait(db, ident)
+        row = dict(result)
     cfg = json.loads(row['config'])
     result, code = 'failure', None
     with os.fdopen(os.open(cfg['log_file'], os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600), 'w') as log:
@@ -228,8 +282,9 @@ def worker(ci, root, ident):
     ready(ci, root, ident, result, {'exit_code': code, 'log_file': cfg['log_file']})
 
 
-def cycle(ci, root, codex, alert_after):
-    return {'accepted': collect(ci, root), 'deliveries': dispatch(ci, root, codex, alert_after)}
+def cycle(ci, root, codex, alert_after, poll=None, *, local_only=False):
+    return {'accepted': collect(ci, root, poll, local_only=local_only),
+            'deliveries': dispatch(ci, root, codex, alert_after, local_only=local_only)}
 
 
 def command(ci, args):
@@ -242,20 +297,31 @@ def command(ci, args):
         return {'worker_finished': args.id}
     if args.command in ('finish', 'cancel-wait'):
         with ci.database(root) as db:
-            row = db.execute('SELECT * FROM waits WHERE id=?', (args.id,)).fetchone()
+            table, row = get_wait(db, args.id)
             if row is None:
                 raise ValueError('Unknown wait.')
             if args.command == 'finish':
-                if os.environ.get('CODEX_THREAD_ID') != row['thread']:
-                    raise ValueError('Only the owning chat can finish this continuation.')
-                if row['status'] not in ('queued', 'dispatching', 'completed'):
+                if table == 'orca_waits':
+                    cfg = json.loads(row['config'])
+                    session = orca_delivery.from_session(getattr(args, 'orca_session', None))
+                    if not session or orca_delivery.verify(session, Path.cwd()) != cfg['orca']:
+                        raise ValueError('Use the original Orca chat and worktree to finish this wait.')
+                    eligible = ('notified', 'notice_failed', 'completed')
+                else:
+                    if (orca_delivery.from_session(getattr(args, 'orca_session', None))
+                            or orca_delivery.default_codex_thread() != row['thread']):
+                        raise ValueError('Only the owning chat can finish this continuation.')
+                    eligible = ('queued', 'dispatching', 'completed')
+                if row['status'] not in eligible:
                     raise ValueError('A continuation must have been delivered before it can finish.')
                 result, _ = ci.transport_text(args.result_file.read_text())
                 if not result.strip():
                     raise ValueError('A completed continuation needs its actual result.')
-                db.execute("UPDATE waits SET status='completed',detail=? WHERE id=?", (result, args.id))
+                if not db.execute(f"UPDATE {table} SET status='completed',detail=? WHERE id=? AND status=?",
+                                  (result, args.id, row['status'])).rowcount:
+                    raise ValueError('The wait changed while recording its result.')
             else:
-                db.execute("UPDATE waits SET status='cancelled' WHERE id=?", (args.id,))
+                db.execute(f"UPDATE {table} SET status='cancelled' WHERE id=?", (args.id,))
         return {'wait_id': args.id, 'status': 'completed' if args.command == 'finish' else 'cancelled'}
     kind = {'wait-run': 'run', 'wait-deploy': 'deployment', 'run-local': 'local'}[args.command]
     cfg = {}
@@ -284,7 +350,13 @@ def command(ci, args):
         lock_fd = os.open(cfg['lock_file'], os.O_WRONLY|os.O_CREAT, 0o600)
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
     request, _ = ci.transport_text(args.request_file.read_text())
-    ident = register(ci, root, kind, args.thread, args.cwd, request, args.next_action, cfg)
+    try:
+        ident = register(ci, root, kind, args.thread, args.cwd, request, args.next_action, cfg,
+                         orca_session=orca_delivery.from_session(getattr(args, 'orca_session', None)))
+    except Exception:
+        if kind == 'local':
+            os.close(lock_fd)
+        raise
     if kind == 'local':
         try:
             p = subprocess.Popen([sys.executable, str(Path(__file__).with_name('ci_events.py')), '--state-dir', str(root),
@@ -293,7 +365,8 @@ def command(ci, args):
                                  pass_fds=(lock_fd,))
             _workers.append(p)
             with ci.database(root) as db:
-                db.execute('UPDATE waits SET worker_pid=? WHERE id=?', (p.pid, ident))
+                table, _ = get_wait(db, ident)
+                db.execute(f'UPDATE {table} SET worker_pid=? WHERE id=?', (p.pid, ident))
         except OSError:
             ready(ci, root, ident, 'interrupted', {'reason': 'Managed worker could not start.'})
         finally:

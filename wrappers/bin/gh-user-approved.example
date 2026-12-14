@@ -33,12 +33,20 @@ if [[ "$1" == pr && "$2" == merge && -f "${CODEX_CI_EVENTS_HOME:-$HOME/.codex/ci
   fi
   exec gh pr merge "$@"
 fi
-if [[ "${1:-}" == "pr" && "${2:-}" == "create" && -f "$ci_events_script" && -n "${CODEX_THREAD_ID:-}" ]]; then
+if [[ "${1:-}" == "pr" && "${2:-}" == "create" && -f "$ci_events_script" &&
+      ( -n "${ORCA_STRUCTURED_SESSION:-}" || -n "${ORCA_AGENT_SESSION_ID:-}" ||
+        ( -z "${CLAUDECODE:-}" && -n "${CODEX_THREAD_ID:-}" ) ) ]]; then
   pr_output=$(gh "$@")
   print -r -- "$pr_output"
   pr_url=$(print -r -- "$pr_output" | /usr/bin/python3 -c 'import re,sys; matches=re.findall(r"https://github.com/[\w.-]+/[\w.-]+/pull/\d+",sys.stdin.read()); print(matches[-1] if matches else "")')
   if [[ -n "$pr_url" ]]; then
-    if ! /usr/bin/python3 "$ci_events_script" bind --pr-url "$pr_url" --thread "$CODEX_THREAD_ID" --cwd "$PWD" >&2; then
+    binding_args=()
+    if [[ -n "${ORCA_AGENT_SESSION_ID:-}" ]]; then
+      binding_args=(--orca-session "$ORCA_AGENT_SESSION_ID")
+    elif [[ -z "${ORCA_STRUCTURED_SESSION:-}" ]]; then
+      binding_args=(--thread "$CODEX_THREAD_ID")
+    fi
+    if ! /usr/bin/python3 "$ci_events_script" bind --pr-url "$pr_url" "${binding_args[@]}" --cwd "$PWD" >&2; then
       print -u2 "PR was created, but CI chat routing was not registered. Bind this existing PR; do not create it again."
     fi
   fi
