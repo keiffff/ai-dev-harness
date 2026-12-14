@@ -28,6 +28,8 @@ Before returning a short evidence report, remove any line whose deletion would l
 
 ## PR Titles
 
+A request to create a new PR requests both the title and the body, even when it does not name the title separately. In the same response, put the title as plain text on the first line of `delivery_notes` and put the PR body in `body`. Apply the same format to a draft request for both. For a body-only request, deliver the body and preserve any existing title.
+
 Draft the title as a short, single-line heading that names the affected behavior, feature or test and what changed. In Japanese, end with the action that describes the change, as in 「通知設定の保存処理を修正」 or 「検索E2Eのテストデータを分離」. Cut narration such as 「〜するように変更」「〜しないように修正します」 and leave off the final Japanese period. Keep the reason for the change, the failure scenario and the implementation details in the body. The body opening may explain what changes and why in full sentences. Keep a supplied title verbatim when the user specifies its wording.
 
 When a PR title is requested, use the same language as the PR's prose and established repository convention, unless the user specifies otherwise. A Japanese PR needs a Japanese title; an English PR keeps an English title. Preserve technical identifiers in their original form. English commit-message conventions and English source code do not make the PR title English. If the context supplies an external ticket identifier for this change that has no GitHub linkage, include that exact identifier in the title using the established format. Do not add GitHub issue or PR numbers, identifiers for tickets already linked to GitHub, or unrelated identifiers. Do not invent a missing ticket identifier.
