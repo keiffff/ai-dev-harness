@@ -74,26 +74,6 @@ class ClaudeWritingTests(unittest.TestCase):
         self.assertNotIn('handoff',packet)
         self.assertNotIn('body_limits',packet)
 
-    def test_pr_title_entry_point_sends_only_title_rules(self):
-        title = '通知履歴の検索条件を修正'
-        self.response.write_text(json.dumps({'status': 'ready', 'body': title, 'delivery_notes': ''}))
-
-        result = subprocess.run([
-            sys.executable, str(SCRIPT), '--medium', 'pr_title',
-            '--request-file', str(self.request), '--source-file', str(self.source),
-            '--work-dir', str(self.root / 'work'), '--print-body',
-        ], capture_output=True)
-
-        self.assertEqual(result.returncode, 0, result.stderr.decode())
-        self.assertEqual(result.stdout, title.encode())
-        self.assertEqual(len(self.calls.read_text().splitlines()), 1)
-        packet = self.packet()
-        self.assertEqual(packet['medium'], 'pr_title')
-        self.assertEqual(packet['source_material'][0]['text'], self.source.read_text())
-        self.assertIn('Draft the title as a short, single-line heading', packet['writer_contract'])
-        self.assertNotIn('Opening and background', packet['writer_contract'])
-        self.assertNotIn('## PR / Issue Bodies', packet['writer_contract'])
-
     def test_saved_source_omits_the_caller_authored_correction_request(self):
         spec = importlib.util.spec_from_file_location('ledger',ROOT/'hooks/codex/source_ledger.py')
         ledger = importlib.util.module_from_spec(spec)

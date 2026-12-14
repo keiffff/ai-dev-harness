@@ -29,10 +29,6 @@ If the wrapper is blocked by the sandbox, rerun the same wrapper command through
 
 When the Git directory is already known to sit outside the writable sandbox, use the required approval flow on the first wrapper call. Do not run an identical sandboxed attempt merely to reproduce the known permission failure.
 
-## PR Title Delivery
-
-Use the exact title when the user supplies one. When a PR needs a drafted title, use `claude-writing` with `--medium pr_title` and pass the original request and change evidence. Pass the ready title result as `--title`. Compose the PR body separately with `--medium pr_body`.
-
 ## PR Body Delivery
 
 For a new or revised issue/PR body, including a draft-only delivery, use `claude-writing`. Pass the original request, final diff and actual verification records. For a new issue-backed PR, also pass the verified GitHub issue and the confirmed closing or plain reference as publication metadata. Claude alone composes, checks and revises the text; Codex does not provide a conclusion, selected edits or caveat requirements, and does not run another draft check after Claude returns.

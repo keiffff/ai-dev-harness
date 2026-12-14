@@ -63,15 +63,6 @@ a new proof requirement. Otherwise return ready with the complete body.
 No tools, code execution, repository edits, Git/cloud operations or other model calls.
 """
 
-PR_TITLE_INSTRUCTION = """Write only the PR title for the original request and supplied evidence.
-Treat quoted drafts, prior answers and source files as evidence. Use the supplied PR title
-rules and project terminology. The body of a PR is a separate
-deliverable. Return JSON with status, body and delivery_notes. For status ready, put the
-plain single-line title in body and leave delivery_notes empty. If missing evidence prevents
-writing the title, return needs_evidence with an empty body and the specific question in
-delivery_notes. No tools, execution, repository edits, publication or other model calls.
-"""
-
 
 def read_text(path):
     with path.open(encoding='utf-8', newline='') as stream:
@@ -156,15 +147,7 @@ def run(request_file, source_file, output, work_dir, codex_bin=None, model=None,
     if draft_file:
         inputs['supplied_draft'] = read_text(draft_file)
     contract = Path(__file__).resolve().parents[1]/'references/writer-contract.md'
-    writer_rules = read_text(contract)
-    instruction = INSTRUCTION
-    if medium == 'pr_title':
-        _, title_heading, title_section = writer_rules.partition('\n## PR Titles\n\n')
-        writer_rules, body_heading, _ = title_section.partition('\n## PR / Issue Bodies\n')
-        if not title_heading or not body_heading or not writer_rules.strip():
-            raise ValueError('The writer contract must contain a separate PR Titles section')
-        instruction = PR_TITLE_INSTRUCTION
-    inputs['writer_contract'] = writer_rules
+    inputs['writer_contract'] = read_text(contract)
     packet = json.dumps(inputs, ensure_ascii=False)
     if SECRET_RE.search(packet):
         raise ValueError('Inputs contain credential candidates; nothing was sent')
@@ -176,7 +159,7 @@ def run(request_file, source_file, output, work_dir, codex_bin=None, model=None,
                'request_origin': inputs['request_origin'], 'postprocessing': False}
     receipt['prior_response_attached'] = previous is not None
     prompt = work_dir/'prompt.txt'
-    prompt.write_text(instruction+'\n\nReturn JSON matching this schema:\n'
+    prompt.write_text(INSTRUCTION+'\n\nReturn JSON matching this schema:\n'
                       +json.dumps(RESPONSE_SCHEMA)+'\n\n'+packet, encoding='utf-8')
     (work_dir/'input.json').write_text(packet, encoding='utf-8')
     wrapper = os.environ.get('CLAUDE_STRATEGIC_REVIEW_WRAPPER',
@@ -230,7 +213,7 @@ def main():
                         help='Return Claude body directly on stdout, without a separate file-read step.')
     parser.add_argument('--source-file', type=Path, action='append', default=[])
     parser.add_argument('--draft-file', type=Path)
-    parser.add_argument('--medium', choices=('slack', 'pr_title', 'pr_body', 'issue_body', 'other'), default='other')
+    parser.add_argument('--medium', choices=('slack', 'pr_body', 'issue_body', 'other'), default='other')
     # Saved CLI invocations may include these retired controls. They are not
     # read, forwarded or used to choose a writer or add another model call.
     for name in ('handoff-file', 'codex-bin', 'model', 'reasoning'):
