@@ -26,9 +26,13 @@ Use the user's supplied voice, otherwise plain form. Polite narration in quoted 
 
 Before returning a short evidence report, remove any line whose deletion would leave all the same facts, even if that line uses different wording. Keep the original report and the controlled comparison distinguishable. If the user asks for the evidence, state what happened in the comparison and the relevant change history. Include a suggested fix when the user asks for a proposal, and report a repair plan when the sources record agreement. Avoid adding a separate judgment on whether the comparison explains a different occurrence unless the user requests that judgment.
 
-## PR Titles and PR / Issue Bodies
+## PR Titles
+
+Draft the title as a short, single-line heading that names the affected behavior, feature or test and what changed. In Japanese, end with the action that describes the change, as in 「通知設定の保存処理を修正」 or 「検索E2Eのテストデータを分離」. Cut narration such as 「〜するように変更」「〜しないように修正します」 and leave off the final Japanese period. Keep the reason for the change, the failure scenario and the implementation details in the body. The body opening may explain what changes and why in full sentences. Keep a supplied title verbatim when the user specifies its wording.
 
 When a PR title is requested, use the same language as the PR's prose and established repository convention, unless the user specifies otherwise. A Japanese PR needs a Japanese title; an English PR keeps an English title. Preserve technical identifiers in their original form. English commit-message conventions and English source code do not make the PR title English. If the context supplies an external ticket identifier for this change that has no GitHub linkage, include that exact identifier in the title using the established format. Do not add GitHub issue or PR numbers, identifiers for tickets already linked to GitHub, or unrelated identifiers. Do not invent a missing ticket identifier.
+
+## PR / Issue Bodies
 
 For a new PR with a confirmed closing reference supplied in the publication metadata, include that exact reference in the body as a plain Markdown line so GitHub can interpret it. For a supplied plain issue reference, include its URL without a closing keyword. Keep both forms out of the title. Preserve existing references on body updates unless the requested edit changes them.
 
