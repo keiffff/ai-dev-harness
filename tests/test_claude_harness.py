@@ -245,3 +245,25 @@ class ClaudeHarnessTests(unittest.TestCase):
                     packet.write_text('changed afterwards')
                     with self.assertRaisesRegex(ValueError, 'after it was reviewed'):
                         handoff.verify_destination(argparse.Namespace(packet=packet))
+
+    def test_time_audit_uses_only_final_text_for_completed_turns(self):
+        spec = importlib.util.spec_from_file_location('thread_time_audit', ROOT / 'claude/thread_time_audit.py')
+        audit = importlib.util.module_from_spec(spec)
+        with patch.object(sys, 'path', [str(ROOT / 'claude'), *sys.path]):
+            spec.loader.exec_module(audit)
+
+        def entry(role, second, kind='text', stop=None):
+            stamp = f'2026-01-01T00:00:{second:02}Z'
+            return {'type': role, 'timestamp': stamp, 'cwd': '/projects/sample', 'message': {
+                'role': role, 'content': [{'type': kind, 'text': 'text'}], 'stop_reason': stop,
+            }}
+
+        rows = list(audit.turns([
+            entry('user', 1), entry('assistant', 3, 'tool_use', 'tool_use'), entry('user', 5, 'tool_result'),
+            entry('assistant', 6, 'thinking', 'end_turn'), entry('assistant', 7, stop='end_turn'),
+            entry('user', 12), entry('assistant', 13, 'thinking', 'end_turn'),
+        ], 'selected'))
+        self.assertEqual(rows[0]['completedAt'], '2026-01-01T00:00:07Z')
+        self.assertEqual(len(rows), 2)
+        self.assertIsNone(rows[1]['completedAt'])
+        self.assertEqual(rows[1]['completionStatus'], '未確認')

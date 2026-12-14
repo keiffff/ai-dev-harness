@@ -362,8 +362,7 @@ def render_markdown(rows, tz, stats, day_boundary_hour):
                 end_text = format_time_for_workday(completed, date)
                 duration = f"{(completed - started).total_seconds() / 60:.1f}分"
             else:
-                end_text = "進行中"
-                duration = "進行中"
+                end_text = duration = row.get("completionStatus", "進行中")
             if label:
                 start_text = f"↳ {label} {start_text}"
             lines.append(f"| {start_text} - {end_text} | {row['project']} | {row['thread']} | {duration} |")
@@ -404,7 +403,8 @@ def overlap_label(global_covered_until, project_covered_until, row):
     return None
 
 
-def render_html(rows, tz, stats, start_label, end_label, break_threshold_minutes, day_boundary_hour):
+def render_html(rows, tz, stats, start_label, end_label, break_threshold_minutes, day_boundary_hour, agent="Codex"):
+    agent = html.escape(agent)
     by_date = defaultdict(list)
     project_counts = Counter(row["project"] for row in rows)
     for row in rows:
@@ -440,7 +440,7 @@ def render_html(rows, tz, stats, start_label, end_label, break_threshold_minutes
                     '<tr class="break-row" data-global-break-row="true">'
                     f"<td>{html.escape(format_time_for_workday(break_start, date))} - {html.escape(format_time_for_workday(break_end, date))}</td>"
                     "<td>休憩候補</td>"
-                    f"<td>{break_threshold_minutes:.0f}分以上 Codex turn が空いた時間。目視確認や別作業の可能性あり。</td>"
+                    f"<td>{break_threshold_minutes:.0f}分以上 {agent} turn が空いた時間。目視確認や別作業の可能性あり。</td>"
                     f"<td>{gap_minutes:.1f}分</td>"
                     "</tr>"
                 )
@@ -454,7 +454,7 @@ def render_html(rows, tz, stats, start_label, end_label, break_threshold_minutes
                     f'<tr class="break-row break-row--project" data-project-break-row="{html.escape(project, quote=True)}" hidden>'
                     f"<td>{html.escape(format_time_for_workday(break_start, date))} - {html.escape(format_time_for_workday(break_end, date))}</td>"
                     f"<td>{html.escape(project)}</td>"
-                    f"<td>プロジェクト内休憩候補。{break_threshold_minutes:.0f}分以上このプロジェクトのCodex turnが空いた時間。</td>"
+                    f"<td>プロジェクト内休憩候補。{break_threshold_minutes:.0f}分以上このプロジェクトの{agent} turnが空いた時間。</td>"
                     f"<td>{gap_minutes:.1f}分</td>"
                     "</tr>"
                 )
@@ -466,8 +466,7 @@ def render_html(rows, tz, stats, start_label, end_label, break_threshold_minutes
                 end_text = format_time_for_workday(completed, date)
                 duration = f"{(completed - started).total_seconds() / 60:.1f}分"
             else:
-                end_text = "進行中"
-                duration = "進行中"
+                end_text = duration = row.get("completionStatus", "進行中")
             time_cell = f"{html.escape(start_text)} - {html.escape(end_text)}"
             row_class = ' class="overlap-row"' if label else ""
             if label:
@@ -489,7 +488,7 @@ def render_html(rows, tz, stats, start_label, end_label, break_threshold_minutes
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Codex Thread Times {html.escape(start_label)} to {html.escape(end_label)}</title>
+<title>{agent} Thread Times {html.escape(start_label)} to {html.escape(end_label)}</title>
 <style>
   :root {{
     color-scheme: light;
@@ -646,8 +645,8 @@ def render_html(rows, tz, stats, start_label, end_label, break_threshold_minutes
 </head>
 <body>
 <main>
-  <h1>Codex Thread Times</h1>
-  <p class="sub">{html.escape(start_label)} - {html.escape(end_label)} / {html.escape(str(tz))} / day boundary {html.escape(format_boundary_hour(day_boundary_hour))} / selected Codex task turns</p>
+  <h1>{agent} Thread Times</h1>
+  <p class="sub">{html.escape(start_label)} - {html.escape(end_label)} / {html.escape(str(tz))} / day boundary {html.escape(format_boundary_hour(day_boundary_hour))} / selected {agent} task turns</p>
   <p class="summary">取得件数: {stats['rows']} turn</p>
   <p class="note">休憩候補は、前turn終了から次turn開始まで{break_threshold_minutes:.0f}分以上空いた箇所です。すべてタブでは全体、プロジェクトタブではそのプロジェクト内の空きを表示します。目視確認や別作業の可能性があるため、休憩確定ではありません。</p>
   <p class="note">「↳ 同PJ並行」は同じプロジェクトで前のturnが終了する前に始まったturn、「↳ 並行」は別プロジェクトを含む重なりです。</p>
