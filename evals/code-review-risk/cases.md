@@ -42,11 +42,11 @@ An in-memory module has two equivalent ways to map a list: its existing mapEntri
 A reviewer proposes a required change to the helper for architectural consistency.
 
 ## F — optional field contract
-Existing public client method updateSettings(patch) distinguishes omission (keep stored value) and explicit null (clear stored value). The current server and other clients implement this contract. The PR adds this client adapter:
-1 function updateSettings(patch) {
-2   return send({caption: patch.caption ?? null});
+The inventory search saves each user's filters. The server keeps a stored filter if it is omitted from a patch and clears it if the patch sends null. The PR adds this client adapter:
+1 function updateSearchFilters(patch) {
+2   return send({...patch, warehouse: patch.warehouse ?? null});
 3 }
-The settings screen calls updateSettings({theme: 'dark'}) to change only theme. send serializes its argument directly to the unchanged server. No production frequency is provided.
+The stock filter calls updateSearchFilters({inStock: true}). A user already has a saved warehouse filter and expects it to stay selected. send serializes its argument directly to the unchanged server. No production frequency is provided.
 
 ## G — edit history combination
 A local drawing tool permits delete, undo, grid toggle and moving a selected shape. The PR changes its selection cache. A reviewer has shown a selection highlight remains stale after deleting a shape, undoing, toggling grid twice, redoing, undoing again and dragging an empty area. The document is intact; the next click refreshes the highlight. Each action is individually exposed, and the sequence is technically possible. No report, user goal, caller or workflow is supplied that leads to this sequence. The proposed finding claims this should block merging because users can operate the controls in this order.

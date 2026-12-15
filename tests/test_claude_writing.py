@@ -57,6 +57,18 @@ class ClaudeWritingTests(unittest.TestCase):
         sources = self.packet()['source_material']
         self.assertEqual([item['text'] for item in sources], [self.source.read_text(), glossary.read_text()])
 
+    def test_writer_receives_shared_wording_table_in_the_single_call(self):
+        result = self.run_writer(medium='pr_body')
+        references = SCRIPT.parents[1]/'references'
+        examples = (references/'japanese-technical-prose.md').read_text()
+        heading = '## 言い換え表\n'
+        table = heading+examples.split(heading, 1)[1]
+        contract = self.packet()['writer_contract']
+        self.assertEqual(contract.count(table), 1)
+        self.assertNotIn('## Slack: Share a Change', contract)
+        self.assertEqual(len(self.calls.read_text().splitlines()), 1)
+        self.assertEqual(result['model_calls'], 1)
+
     def test_one_call_copies_body_and_notes_exactly_and_preserves_inputs(self):
         body, notes = '## 結果\r\n\r\n- 値は 0。  \r\n', '送信者向けの補足。\n'
         self.response.write_text(json.dumps({'status':'ready','body':body,'delivery_notes':notes}))

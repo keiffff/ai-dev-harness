@@ -60,7 +60,7 @@ def ensure_api_key():
     key = os.environ.get("TYPESAFE_API_KEY", "").strip()
     if key:
         return True
-    launcher = os.environ.get("KEYCHAIN_ENV_EXEC", "/Users/kei/.local/bin/keychain-env-exec")
+    launcher = os.environ.get("KEYCHAIN_ENV_EXEC", str(Path.home() / ".local/bin/keychain-env-exec"))
     try:
         completed = subprocess.run(
             [
@@ -121,7 +121,7 @@ def request_check(evidence, claim):
     }
     evaluator = os.environ.get(
         "JEV_KIT_EVIDENCE_CLI",
-        "/Users/kei/.local/bin/jev-kit-evidence-check",
+        str(Path.home() / ".local/bin/jev-kit-evidence-check"),
     )
     try:
         completed = subprocess.run(

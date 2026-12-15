@@ -3,7 +3,7 @@
 set -euo pipefail
 
 if [[ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]]; then
-  exec "${KEYCHAIN_ENV_EXEC:-/Users/kei/.local/bin/keychain-env-exec}" \
+  exec "${KEYCHAIN_ENV_EXEC:-$HOME/.local/bin/keychain-env-exec}" \
     CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN -- "$0" "$@"
 fi
 

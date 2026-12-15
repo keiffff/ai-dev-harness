@@ -175,12 +175,13 @@ class HookPolicyTests(unittest.TestCase):
         self.assertAllowed(run_hook('git-policy.py', '/approved/git-user-approved push --confirm-user-requested origin HEAD:main'))
 
     def test_git_hook_blocks_raw_branch_switching(self):
-        self.assertBlocked(run_hook('git-policy.py', 'git switch -c HBE-301_medication-statement-create-api'))
-        self.assertBlocked(run_hook('git-policy.py', 'git checkout -b HBE-301_medication-statement-create-api'))
-        self.assertBlocked(run_hook('git-policy.py', 'git -C /tmp/example switch -c HBE-301_medication-statement-create-api'))
+        branch = 'fix/report-sort'
+        self.assertBlocked(run_hook('git-policy.py', f'git switch -c {branch}'))
+        self.assertBlocked(run_hook('git-policy.py', f'git checkout -b {branch}'))
+        self.assertBlocked(run_hook('git-policy.py', f'git -C /tmp/example switch -c {branch}'))
         self.assertAllowed(run_hook(
             'git-policy.py',
-            '/approved/git-user-approved switch --confirm-user-requested --create HBE-301_medication-statement-create-api',
+            f'/approved/git-user-approved switch --confirm-user-requested --create {branch}',
         ))
 
     def test_local_safety_blocks_shell_bypasses_and_destructive_forms(self):
@@ -385,6 +386,19 @@ def aws_reference_fixture(cache):
 
 
 class WrapperTests(unittest.TestCase):
+    def test_writing_and_research_wrappers_find_helpers_in_the_current_home(self):
+        home = Path('/example/user-home')
+        expected_launcher = str(home / '.local/bin/keychain-env-exec')
+        wrappers = ROOT / 'wrappers/bin'
+        with mock.patch.object(Path, 'home', return_value=home), mock.patch.dict(os.environ, {}, clear=True):
+            gemini = runpy.run_path(str(wrappers / 'gemini-japanese-polish.example'))
+            self.assertEqual(gemini['DEFAULT_ANTIGRAVITY_CLI'], str(home / '.local/bin/agy'))
+            for name in ('gemini-japanese-polish', 'grok-x-research'):
+                with self.subTest(wrapper=name), mock.patch.object(os, 'execv') as execv:
+                    wrapper = runpy.run_path(str(wrappers / f'{name}.example'))
+                    wrapper['load_api_key']()
+                    self.assertEqual(execv.call_args.args[0], expected_launcher)
+
     def run_with_fake_bin(self, script: Path, fake_name: str, args: list[str]) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as tmp:
             fake = Path(tmp) / fake_name
@@ -428,7 +442,7 @@ class WrapperTests(unittest.TestCase):
         script = ROOT / 'wrappers' / 'bin' / 'aws-readonly.example'
         for args in (
             ['--profile', 'example', '--region=us-east-1', 'ec2', 'describe-instances', '--output', 'json'],
-            ['s3api', 'head-object', '--bucket', 'example', '--key', 'clip.mp4'],
+            ['s3api', 'head-object', '--bucket', 'example', '--key', 'reports/summary.json'],
             ['s3', 'ls', 's3://example/'],
             ['ssm', 'describe-instance-information'], ['ecr', 'describe-repositories'],
             ['secretsmanager', 'describe-secret', '--secret-id', 'example'],
@@ -721,17 +735,18 @@ class WrapperTests(unittest.TestCase):
     def test_git_wrapper_requires_explicit_switch_confirmation(self):
         script = ROOT / 'wrappers' / 'bin' / 'git-user-approved.example'
         run = lambda args: self.run_with_fake_bin(script, 'git', args)
-        self.assertNotEqual(run(['switch', '--create', 'HBE-301_medication-statement-create-api']).returncode, 0)
+        branch = 'fix/report-sort'
+        self.assertNotEqual(run(['switch', '--create', branch]).returncode, 0)
         created = run([
             'switch',
             '--confirm-user-requested',
             '--create',
-            'HBE-301_medication-statement-create-api',
+            branch,
         ])
         self.assertEqual(created.returncode, 0, created.stderr)
         self.assertEqual(
             created.stdout.splitlines(),
-            ['switch', '--create', 'HBE-301_medication-statement-create-api'],
+            ['switch', '--create', branch],
         )
         existing = run(['switch', '--confirm-user-requested', 'main'])
         self.assertEqual(existing.returncode, 0, existing.stderr)

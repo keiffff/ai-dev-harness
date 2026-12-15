@@ -42,7 +42,7 @@ Check:
 - Are CloudFormation Outputs or Export names changed?
 - Does any stack still import the old Export?
 - Does the change remove an Export in the same deployment that updates its consumers?
-- Are Processing Bucket, DB Secret, SQS Queue, or similar shared resources exported from multiple places?
+- Do several stacks export references to the same shared resource? Which stack creates the resource, and which consumers still import its exports?
 
 Safe migration shape:
 1. Teach consumers the new reference path without deleting the old Export.
@@ -136,7 +136,7 @@ Check:
 - CloudFront, WAF, ACM certificates, Lambda@Edge, and monitoring resources for region requirements.
 - For a CloudFront alternate domain change, inspect exact and wildcard DNS, the distribution each resolves to, current alias ownership, certificate coverage, and the planned update order.
 - Does a Custom Resource receive the parent stack region by accident?
-- Are us-east-1 resources separated from ap-northeast-1 application stacks when required?
+- If the service requires a different region from the application, is that resource defined in a stack targeting its required region?
 
 Block when:
 - current exact or wildcard DNS resolves to another distribution and the rollout plan has not shown how alias ownership and DNS order avoid a conflict;

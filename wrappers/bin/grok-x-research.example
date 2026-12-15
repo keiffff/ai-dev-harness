@@ -84,7 +84,7 @@ def load_api_key() -> str:
     api_key = os.environ.get("XAI_API_KEY", "").strip()
     if api_key:
         return api_key
-    launcher = os.environ.get("KEYCHAIN_ENV_EXEC", "/Users/kei/.local/bin/keychain-env-exec")
+    launcher = os.environ.get("KEYCHAIN_ENV_EXEC", str(Path.home() / ".local/bin/keychain-env-exec"))
     service = os.environ.get("XAI_KEYCHAIN_SERVICE", "XAI_API_KEY")
     account = os.environ.get("XAI_KEYCHAIN_ACCOUNT", "")
     launcher_args = [launcher]

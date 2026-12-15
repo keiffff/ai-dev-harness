@@ -14,6 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 REVIEW = ROOT / 'wrappers/bin/jev-artifact-review.example'
 HTML = ROOT / 'wrappers/bin/claude-html-report.example'
+FILTER_FORM = '<form><label>Filter <input name="query"></label></form>'
 
 
 class ArtifactReviewCustodyTests(unittest.TestCase):
@@ -22,9 +23,9 @@ class ArtifactReviewCustodyTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.candidate = self.root / 'report.html'
-        self.candidate.write_text('<html><audio controls></audio></html>')
+        self.candidate.write_text(f'<html>{FILTER_FORM}</html>')
         self.request = self.root / 'request.txt'
-        self.request.write_text('Keep the existing playback controls.')
+        self.request.write_text('Keep the existing search filter and its Apply button.')
         self.requirements = self.root / 'sources.txt'
         self.requirements.write_text('Actual source evidence.')
         fake = self.root / 'evaluator'
@@ -125,7 +126,7 @@ class ArtifactReviewCustodyTests(unittest.TestCase):
             'input_sources': {'requirements': str(self.requirements), 'baseline': None},
             'concrete_review': {'status': 'completed', 'findings': [{
                 'source': 'request', 'requirement': self.request.read_text(),
-                'evidence': '<audio controls>', 'reason': 'Unadjudicated reviewer suspicion.'}]}}))
+                'evidence': FILTER_FORM, 'reason': 'Unadjudicated reviewer suspicion.'}]}}))
         command = [sys.executable, str(HTML), '--request-file', str(self.request),
                    '--edit-file', str(self.candidate), '--integrity-review-file', str(receipt)]
         before = self.candidate.read_bytes()
@@ -140,10 +141,10 @@ class ArtifactReviewCustodyTests(unittest.TestCase):
         self.assertIn('outside this receipt', result.stderr)
 
     def test_only_confirmed_findings_and_unpromoted_sources_reach_editor(self):
-        self.candidate.write_text('<!doctype html><html><audio controls></audio></html>')
+        self.candidate.write_text(f'<!doctype html><html>{FILTER_FORM}</html>')
         receipt = self.root / 'review.json'
         finding = {'source': 'request', 'requirement': self.request.read_text(),
-                   'evidence': '<audio controls>', 'reason': 'Observed playback defect.'}
+                   'evidence': FILTER_FORM, 'reason': 'The form has no Apply button.'}
         receipt.write_text(json.dumps({'kind': 'artifact-integrity-review',
             'input_sha256': {'candidate': hashlib.sha256(self.candidate.read_bytes()).hexdigest(),
                              'request': hashlib.sha256(self.request.read_bytes()).hexdigest(),

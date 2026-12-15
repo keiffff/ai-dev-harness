@@ -13,7 +13,7 @@ from pathlib import Path
 
 
 MODEL = "gemini-3.8-flash-medium"
-DEFAULT_ANTIGRAVITY_CLI = "/Users/kei/.local/bin/agy"
+DEFAULT_ANTIGRAVITY_CLI = str(Path.home() / ".local/bin/agy")
 DEFAULT_TIMEOUT_SECONDS = 600
 MAX_INPUT_CHARS = 100_000
 MAX_DIAGNOSTIC_CHARS = 8_000
@@ -65,7 +65,7 @@ def load_api_key() -> str:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if api_key:
         return api_key
-    launcher = os.environ.get("KEYCHAIN_ENV_EXEC", "/Users/kei/.local/bin/keychain-env-exec")
+    launcher = os.environ.get("KEYCHAIN_ENV_EXEC", str(Path.home() / ".local/bin/keychain-env-exec"))
     try:
         os.execv(
             launcher,

@@ -666,8 +666,7 @@ def validate_html(output: str, baseline: str | None = None) -> None:
         stop("Claude response contained a Markdown fence.", 1)
     if "<html" not in lowered or not lowered.endswith("</html>"):
         stop("Claude response was not a complete HTML document.", 1)
-    # Existing comparison tools are not report templates. Do not demand a
-    # metadata migration merely to repair a playback control.
+    # A local edit to an existing document does not require adding report metadata.
     if baseline is not None and "<!-- report-meta" not in baseline.lower():
         return
     if "data-fact=" not in lowered:

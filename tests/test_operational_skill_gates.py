@@ -210,7 +210,7 @@ class OperationalSkillGateTests(unittest.TestCase):
     def test_unreleased_compatibility_requires_evidence(self):
         content = (ROOT / "codex" / "AGENTS.md").read_text()
 
-        self.assertIn("リリース済み契約、現行データ、またはユーザーの明示要求", content)
+        self.assertIn("すでにリリースした版の仕様、現行データ、またはユーザーの明示要求", content)
         self.assertIn("根拠がなければ追加しない", content)
 
     def test_debugging_checks_evidence_and_reproduction_surfaces(self):
@@ -253,7 +253,7 @@ class OperationalSkillGateTests(unittest.TestCase):
 
         self.assertIn("絞ったログを先に確認する", agents)
         self.assertIn("広いログ調査が必要で対象を絞れない場合だけ", agents)
-        self.assertIn("判断に必要な点をANDONで確認する", agents)
+        self.assertIn("判断に必要な点だけをユーザーに聞く", agents)
         self.assertIn("回答なしでできる調査・準備は続ける", agents)
         self.assertIn("one direct lookup", context)
         self.assertIn("before starting a broad log search", context)

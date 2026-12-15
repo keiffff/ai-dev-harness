@@ -146,8 +146,12 @@ def run(request_file, source_file, output, work_dir, codex_bin=None, model=None,
         inputs['saved_conversation'] = previous
     if draft_file:
         inputs['supplied_draft'] = read_text(draft_file)
-    contract = Path(__file__).resolve().parents[1]/'references/writer-contract.md'
-    inputs['writer_contract'] = read_text(contract)
+    references = Path(__file__).resolve().parents[1]/'references'
+    examples = read_text(references/'japanese-technical-prose.md')
+    _, heading, wording_table = examples.partition('\n## 言い換え表\n')
+    if not heading or not wording_table.strip():
+        raise ValueError('No wording table in japanese-technical-prose.md')
+    inputs['writer_contract'] = read_text(references/'writer-contract.md').rstrip()+'\n'+heading+wording_table
     packet = json.dumps(inputs, ensure_ascii=False)
     if SECRET_RE.search(packet):
         raise ValueError('Inputs contain credential candidates; nothing was sent')

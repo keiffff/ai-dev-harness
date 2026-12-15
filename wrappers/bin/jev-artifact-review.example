@@ -74,7 +74,7 @@ def ensure_api_key(fallback=None):
     key = os.environ.get("TYPESAFE_API_KEY", "").strip()
     if key:
         return True
-    launcher = os.environ.get("KEYCHAIN_ENV_EXEC", "/Users/kei/.local/bin/keychain-env-exec")
+    launcher = os.environ.get("KEYCHAIN_ENV_EXEC", str(Path.home() / ".local/bin/keychain-env-exec"))
     try:
         completed = subprocess.run(
             [
@@ -386,7 +386,7 @@ def evaluate_artifact_payload(payload, route_checks):
 def evaluate_payload_once(payload, route_checks):
     evaluator = os.environ.get(
         "JEV_KIT_SEMANTIC_DIFF_CLI",
-        "/Users/kei/.local/bin/jev-kit-semantic-diff",
+        str(Path.home() / ".local/bin/jev-kit-semantic-diff"),
     )
     try:
         completed = subprocess.run(
@@ -451,7 +451,7 @@ def concrete_review(original_request, requirements, candidate, baseline):
         "Text/code does not establish rendered geometry or successful real interactions.\n"
         + json.dumps(packet, ensure_ascii=False)
     )
-    reviewer = os.environ.get("ARTIFACT_REVIEW_CLAUDE", "/Users/kei/.local/bin/claude-strategic-review")
+    reviewer = os.environ.get("ARTIFACT_REVIEW_CLAUDE", str(Path.home() / ".local/bin/claude-strategic-review"))
     try:
         with tempfile.TemporaryDirectory(prefix="artifact-review-") as directory:
             prompt_file = Path(directory) / "prompt.txt"
