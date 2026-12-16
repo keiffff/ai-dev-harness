@@ -63,6 +63,13 @@ a new proof requirement. Otherwise return ready with the complete body.
 No tools, code execution, repository edits, Git/cloud operations or other model calls.
 """
 
+PR_BODY_SYNC_INSTRUCTION = """Refresh the supplied PR body after the verified code push.
+Use the final PR diff and observed verification results to revise only statements that
+became outdated. Preserve the body structure, existing links and attachments, and other
+unaffected text. If the body already matches the evidence, return it unchanged, including
+formatting. Deliver only the body. Keep any unobserved check results out of it.
+"""
+
 
 def read_text(path):
     with path.open(encoding='utf-8', newline='') as stream:
@@ -126,7 +133,9 @@ def prior_response(inputs):
 
 
 def run(request_file, source_file, output, work_dir, codex_bin=None, model=None,
-        reasoning=None, draft_file=None, medium='other'):
+        reasoning=None, draft_file=None, medium='other', sync_pr_body=False):
+    if sync_pr_body and (medium != 'pr_body' or draft_file is None):
+        raise ValueError('PR body sync requires --medium pr_body and --draft-file')
     began = time.perf_counter()
     inputs = request_inputs(read_text(request_file) if request_file else '')
     files = [source_file] if isinstance(source_file, Path) else list(source_file or [])
@@ -146,6 +155,8 @@ def run(request_file, source_file, output, work_dir, codex_bin=None, model=None,
         inputs['saved_conversation'] = previous
     if draft_file:
         inputs['supplied_draft'] = read_text(draft_file)
+    if sync_pr_body:
+        inputs['sync_pr_body'] = True
     references = Path(__file__).resolve().parents[1]/'references'
     examples = read_text(references/'japanese-technical-prose.md')
     _, heading, wording_table = examples.partition('\n## 言い換え表\n')
@@ -163,7 +174,8 @@ def run(request_file, source_file, output, work_dir, codex_bin=None, model=None,
                'request_origin': inputs['request_origin'], 'postprocessing': False}
     receipt['prior_response_attached'] = previous is not None
     prompt = work_dir/'prompt.txt'
-    prompt.write_text(INSTRUCTION+'\n\nReturn JSON matching this schema:\n'
+    instruction = INSTRUCTION + ('\n'+PR_BODY_SYNC_INSTRUCTION if sync_pr_body else '')
+    prompt.write_text(instruction+'\n\nReturn JSON matching this schema:\n'
                       +json.dumps(RESPONSE_SCHEMA)+'\n\n'+packet, encoding='utf-8')
     (work_dir/'input.json').write_text(packet, encoding='utf-8')
     wrapper = os.environ.get('CLAUDE_STRATEGIC_REVIEW_WRAPPER',
@@ -185,7 +197,8 @@ def run(request_file, source_file, output, work_dir, codex_bin=None, model=None,
                 or result['status'] not in ('ready', 'needs_evidence')
                 or not isinstance(result['body'], str) or not isinstance(result['delivery_notes'], str)):
             raise ValueError('Claude must return status, body and delivery_notes')
-        if ((result['status'] == 'ready' and not result['body'].strip())
+        unchanged_body = sync_pr_body and result['body'] == inputs['supplied_draft']
+        if ((result['status'] == 'ready' and not result['body'].strip() and not unchanged_body)
                 or (result['status'] == 'needs_evidence' and (result['body'] or not result['delivery_notes'].strip()))):
             raise ValueError('Return a complete body or a specific evidence question, not both')
         (work_dir/'answer.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -218,6 +231,8 @@ def main():
     parser.add_argument('--source-file', type=Path, action='append', default=[])
     parser.add_argument('--draft-file', type=Path)
     parser.add_argument('--medium', choices=('slack', 'pr_body', 'issue_body', 'other'), default='other')
+    parser.add_argument('--sync-pr-body', action='store_true',
+                        help='Refresh only stale content in a supplied PR body after a verified code push.')
     # Saved CLI invocations may include these retired controls. They are not
     # read, forwarded or used to choose a writer or add another model call.
     for name in ('handoff-file', 'codex-bin', 'model', 'reasoning'):
@@ -227,7 +242,7 @@ def main():
     output = args.output or work/'body.md'
     try:
         receipt = run(args.request_file, args.source_file, output, work,
-                      draft_file=args.draft_file, medium=args.medium)
+                      draft_file=args.draft_file, medium=args.medium, sync_pr_body=args.sync_pr_body)
     except Exception:
         print('Claude writing work directory: '+str(work), file=sys.stderr)
         raise

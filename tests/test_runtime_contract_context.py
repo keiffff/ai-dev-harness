@@ -117,6 +117,10 @@ class RuntimeContractContextTests(unittest.TestCase):
         self.assertIn("explicit instructions to only report results or leave code unchanged", injected)
         self.assertIn("Honor no-commit/no-push instructions", injected)
         self.assertIn("shared-branch pushes, merge, force-push and PR metadata writes are outside", injected)
+        self.assertIn("separately opts in to PR body updates", injected)
+        self.assertIn("after confirming the pushed head of the identified open PR", injected)
+        self.assertIn("Skip the write if it is already accurate", injected)
+        self.assertIn("limited to the verified PR's body", injected)
 
     def test_dynamodb_read_exception_is_aligned_and_reaches_existing_session(self):
         agents = (ROOT / 'codex' / 'AGENTS.md').read_text(encoding='utf-8')

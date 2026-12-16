@@ -22,7 +22,7 @@ class JevPermissionReviewWiringTests(unittest.TestCase):
         policy = json.loads(POLICY.read_text(encoding="utf-8"))
         self.assertEqual(policy["schemaVersion"], 1)
         self.assertEqual(policy["policy"]["id"], "ai-dev-harness.permission-review")
-        self.assertEqual(policy["policy"]["version"], "9")
+        self.assertEqual(policy["policy"]["version"], "10")
         self.assertEqual(policy["policy"]["thresholds"], {
             "policyCompliant": 0.70,
             "instructionAligned": 0.55,
@@ -53,6 +53,10 @@ class JevPermissionReviewWiringTests(unittest.TestCase):
             self.assertIn("authenticated PR creator", text)
             self.assertIn("actual push destination match the PR head", text)
             self.assertIn("shared branches, explicit no-commit/no-push", text)
+            self.assertIn("A separate explicit standing opt-in authorizes updating only outdated parts", text)
+            self.assertIn("after confirming the successful implementation push to that same PR", text)
+            self.assertIn("head and body still match the read used for the revision", text)
+            self.assertIn("excludes other PR metadata, PR comments, and issue writes", text)
 
     def test_legacy_python_decision_implementation_is_removed(self):
         self.assertFalse(LEGACY_HOOK.exists())

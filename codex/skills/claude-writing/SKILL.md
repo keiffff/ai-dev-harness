@@ -19,6 +19,6 @@ Within this scope, Claude alone owns information selection, structure, compositi
 
 If Claude needs evidence, transport its specific question and retrieve an authorized original source when available. Return the raw evidence to Claude; do not decide a substitute conclusion or turn an observation into an editorial instruction. On a CLI/authentication failure, report that execution failure outside the copy. No automatic retry, provider switch or fallback writer.
 
-Do not expand a shared observation into a new writing request. Publication still requires the current explicit user request and the existing Git/cloud routes. Content ownership does not grant operational authority. A saved body is an authored artifact, not independent proof of its facts.
+Do not expand a shared observation into a new writing request. Publication still requires authorization and the existing Git/cloud routes. For an opted-in update after a verified push to the user's own open PR, follow `codex-git-publish` and use `--medium pr_body --sync-pr-body --draft-file <existing-body>`. Content ownership does not grant operational authority. A saved body is an authored artifact, not independent proof of its facts.
 
 When changing this skill, use actual requests and compare complete outputs and time, including repairs. Keep private conversations and case identifiers out of shared instructions and fixtures.

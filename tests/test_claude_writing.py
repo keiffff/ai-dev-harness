@@ -85,6 +85,40 @@ class ClaudeWritingTests(unittest.TestCase):
         self.assertEqual(packet['source_material'][0]['text'],self.source.read_text())
         self.assertNotIn('handoff',packet)
         self.assertNotIn('body_limits',packet)
+        self.assertNotIn('sync_pr_body', packet)
+
+    def test_pr_body_sync_calls_the_same_writer_and_preserves_an_unchanged_body(self):
+        body = '## Summary\nExisting [reference](https://example.org/page).  \n'
+        self.draft.write_text(body)
+        self.response.write_text(json.dumps({'status':'ready','body':body,'delivery_notes':''}))
+
+        result = self.run_writer(draft_file=self.draft, medium='pr_body', sync_pr_body=True)
+
+        self.assertEqual(len(self.calls.read_text().splitlines()), 1)
+        prompt = json.loads(self.calls.read_text())
+        self.assertIn('revise only statements that\nbecame outdated', prompt)
+        self.assertIn('return it unchanged', prompt)
+        packet = self.packet()
+        self.assertTrue(packet['sync_pr_body'])
+        self.assertEqual(packet['supplied_draft'], body)
+        self.assertEqual(packet['current_request'], self.request.read_text())
+        self.assertEqual(Path(result['output']).read_bytes(), self.draft.read_bytes())
+
+    def test_pr_body_sync_requires_the_pr_medium_and_existing_body(self):
+        for medium, draft in [('issue_body', self.draft), ('pr_body', None)]:
+            with self.subTest(medium=medium, draft=draft):
+                with self.assertRaisesRegex(ValueError, 'requires --medium pr_body and --draft-file'):
+                    self.run_writer(draft_file=draft, medium=medium, sync_pr_body=True)
+        self.assertFalse(self.calls.exists())
+
+    def test_pr_body_sync_preserves_an_empty_body_but_cannot_clear_a_filled_one(self):
+        self.response.write_text(json.dumps({'status':'ready','body':'','delivery_notes':''}))
+        with self.assertRaisesRegex(ValueError, 'Return a complete body'):
+            self.run_writer(draft_file=self.draft, medium='pr_body', sync_pr_body=True)
+        self.draft.write_text('')
+        result = writing.run(self.request, [self.source], self.root/'empty.md', self.root/'empty-work',
+                             draft_file=self.draft, medium='pr_body', sync_pr_body=True)
+        self.assertEqual(Path(result['output']).read_bytes(), b'')
 
     def test_saved_source_omits_the_caller_authored_correction_request(self):
         spec = importlib.util.spec_from_file_location('ledger',ROOT/'hooks/codex/source_ledger.py')
