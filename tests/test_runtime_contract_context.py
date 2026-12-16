@@ -109,6 +109,12 @@ class RuntimeContractContextTests(unittest.TestCase):
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         injected = json.loads(resumed.stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("a current implementation request for an existing open PR", injected)
+        self.assertIn("explicitly opts in to CI repair during functional verification", injected)
+        self.assertIn("a current request to verify the changes in an identified open PR", injected)
+        self.assertIn("failed run is for the current PR head", injected)
+        self.assertIn("evidence shows that this PR's diff caused the failure", injected)
+        self.assertIn("without a separate fix request", injected)
+        self.assertIn("explicit instructions to only report results or leave code unchanged", injected)
         self.assertIn("Honor no-commit/no-push instructions", injected)
         self.assertIn("shared-branch pushes, merge, force-push and PR metadata writes are outside", injected)
 
