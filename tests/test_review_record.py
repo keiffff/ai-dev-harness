@@ -99,8 +99,8 @@ class ReviewRecordTests(unittest.TestCase):
         self.assertEqual(len(review.read(bound)['objections']),2)
         unresolved_claim = report['objections'][1]['claim']
         unresolved_reason = self.result['dispositions'][1]['reason']
-        self.assertIn(unresolved_claim + '\n\n照合結果：' + unresolved_reason, output)
-        self.assertEqual(output.count(unresolved_reason), 1)
+        self.assertIn(unresolved_claim, output)
+        self.assertNotIn(unresolved_reason, output)
 
     def test_unresolved_reader_action_can_differ_from_advisor_materiality(self):
         report = self.structured_report()
@@ -121,10 +121,11 @@ class ReviewRecordTests(unittest.TestCase):
         output = review.render(self.receipt, self.assessment, advice_file=bound)
         self.assertNotIn(hidden['claim'], output)
         self.assertNotIn(hidden_disposition['reason'], output)
-        self.assertIn(promoted['claim'] + '\n\n照合結果：' + promoted_reason, output)
+        self.assertIn(promoted['claim'], output)
+        self.assertNotIn(promoted_reason, output)
         self.assertIn(report['objections'][0]['claim'], output)
         self.assertIn('判断・確認してほしい点：1件', output)
-        self.assertIn('未解決2件', output)
+        self.assertNotIn('未解決2件', output)
         saved = review.read(bound)['objections']
         self.assertEqual([(item['claim'], item['material']) for item in saved],
                          [(item['claim'], item['material']) for item in report['objections']])
@@ -213,8 +214,9 @@ class ReviewRecordTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'reader text changed'):
             review.render(self.receipt,self.assessment,advice_file=bound)
 
-    def test_resolved_material_claims_keep_the_objection_and_counterevidence_judgment_visible(self):
+    def test_resolved_material_claims_do_not_turn_private_dispositions_into_review_text(self):
         report=self.structured_report()
+        report['objections'][0]['claim'] += '\n\n保存済みの値にもこの単位が適用されます。'
         raw,bound=self.root/'report.json',self.root/'advice.json'
         self.save(raw,report)
         review.bind_advice(self.receipt,raw,None,bound)
@@ -222,8 +224,32 @@ class ReviewRecordTests(unittest.TestCase):
             item.update(status='resolved',reason='既存の単位契約を照合して解消した。',evidence=self.ref)
         self.save(self.assessment,self.result)
         output=review.render(self.receipt,self.assessment,advice_file=bound)
-        self.assertIn(report['objections'][0]['claim'].split('\n\n',1)[0],output)
-        self.assertIn('既存の単位契約を照合して解消した。',output)
+        self.assertIn(report['changes'][0]['summary'], output)
+        self.assertNotIn(report['objections'][0]['claim'], output)
+        self.assertNotIn('既存の単位契約を照合して解消した。', output)
+        self.assertNotIn('解消済み', output)
+        self.assertIn('判断・確認してほしい点：ありません。', output)
+
+    def test_independent_recommendations_remain_visible_after_agreement_without_objections(self):
+        report = self.structured_report()
+        claude_view = '標準の設定を推奨します。すべての画面で同じ上限を使うためです。'
+        report['changes'][0]['summary'] = claude_view
+        report['objections'] = []
+        self.result['dispositions'] = []
+        initial_view = '画面別の設定を推奨します。画面によって上限が違うと見ていました。'
+        self.result['changes'][0]['initial_view'] = initial_view
+        self.result['changes'][0]['reason'] = '表示先を照合して共通の上限だと確認したため、標準の設定を採用します。'
+        raw, bound = self.root / 'report.json', self.root / 'advice.json'
+        self.save(raw, report)
+        review.bind_advice(self.receipt, raw, None, bound)
+        self.save(self.assessment, self.result)
+
+        output = review.render(self.receipt, self.assessment, advice_file=bound)
+
+        self.assertIn('**Codexの見解**\n\n' + initial_view, output)
+        self.assertIn('**Claudeの見解**\n\n' + claude_view, output)
+        self.assertNotIn(self.result['changes'][0]['reason'], output)
+        self.assertNotIn('推奨：標準の設定', output)
 
     def test_advisor_automatically_gets_the_frozen_project_terminology(self):
         glossary = self.root/'terms.md'

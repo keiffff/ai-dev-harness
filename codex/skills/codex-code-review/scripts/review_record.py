@@ -353,7 +353,8 @@ def advisor_input(receipt_file, evidence_list, discovery_file, output):
         "Original descriptions and the changed code/tests are author proposals. Frame the purpose from the original "
         "sources before judging the implementation and public research candidates. Follow terminology sources in reader-facing explanations, preserving code identifiers and quotations. No Codex choice, finding list "
         "or preferred direction is supplied. Return JSON only with changes and objections. "
-        "changes contains {id,summary}: a concise reader-facing assessment and recommended direction. "
+        "changes contains {id,summary}: a concise reader-facing assessment with your recommended direction "
+        "and the evidence or condition that determines it, even when objections is empty. "
         "objections contains every significant objection as {id,change,material,kind,claim,location}. "
         "Use unique stable ids; change refers to a supplied change id; material is boolean; kind is "
         "correction or decision. claim is the complete sendable Japanese explanation: realistic trigger, "
@@ -445,6 +446,7 @@ def render(receipt_file, assessment_file, discovery_file=None, advice_file=None)
             raise ValueError("reader_action_required must be a boolean on an unresolved disposition")
         if item["status"] != "unresolved":
             evidence(item["evidence"], assessment_file.parent)
+    advisor_changes = indexed(advice.get('reader_changes', []))
     body = []
     for key, change in changes.items():
         result = results[key]
@@ -496,49 +498,33 @@ def render(receipt_file, assessment_file, discovery_file=None, advice_file=None)
         text(result["reason"])
         for finding in result["findings"]:
             evidence(finding["evidence"], assessment_file.parent)
-        # Validate the full execution record, but deliver the reader's decisions,
-        # not the ledger. Coverage is checked before emitting any summary.
         context_first = change.get("opening") == "context"
-        if advice.get('reader_changes'):
+        advisor_change = advisor_changes.get(key)
+        independent_views = advisor_change is not None and 'initial_view' in result
+        if advisor_change is not None:
             actions = [o for o in advice['objections'] if o['change']==key]
             decisions = list(result.get('decisions',[]))
             findings = list(result['findings'])
             for item in actions:
-                disposition = dispositions[item['id']]
-                status = disposition['status']
-                if status == 'resolved' or (
-                    status == 'unresolved' and item['id'] not in required_objections
-                ):
+                status = dispositions[item['id']]['status']
+                if status != 'accepted' and item['id'] not in required_objections:
                     continue
                 entry = {'objections':[item['id']], 'goal_checks':[]}
                 if status == 'accepted' and item['kind']=='correction':
                     findings.append({**entry,'comment':item['claim'],'location':item['location'],
                                      'evidence':item['evidence']})
                 else:
-                    decision_text = item['claim']
-                    if status == 'unresolved':
-                        decision_text += '\n\n照合結果：' + disposition['reason']
-                    decisions.append({**entry, 'text': decision_text + '\n\n参照：' + item['location']})
+                    decisions.append({**entry, 'text': item['claim'] + '\n\n参照：' + item['location']})
             result = {**result,'findings':findings}
-            counts = {status:sum(dispositions[o['id']]['status']==status for o in actions)
-                      for status in ('accepted','resolved','unresolved')}
-            resolved = [o for o in actions if o['material'] and dispositions[o['id']]['status']=='resolved']
-            explanations = '\n\n'.join(
-                '- '+o['claim'].split('\n\n',1)[0]+
-                '\n  - 判断根拠：'+dispositions[o['id']]['reason'] for o in resolved)
-            prefix = ''
-            if not context_first:
-                prefix = ('修正が必要な点があります。\n\n' if findings else
-                          '判断が必要な点が残っています。\n\n' if decisions else '')
-            recommendation = ('暫定案：' if any(d.get('before_recommendation') is True for d in decisions)
-                              else '推奨：')
-            delivery = {'summary':prefix+recommendation+text(result['choice'])+'\n\n'+text(result['reason']),
-                        'decisions':decisions,
-                        'claude_summary':'修正提案'+str(sum(o['kind']=='correction' for o in actions))+
-                        '件、判断事項'+str(sum(o['kind']=='decision' for o in actions))+
-                        '件を受領。指摘の照合結果：採用'+str(counts['accepted'])+
-                        '件、未解決'+str(counts['unresolved'])+'件、根拠照合で解消'+str(counts['resolved'])+'件。'+
-                        ('\n\n'+explanations if explanations else '')}
+            delivery = {'decisions': decisions}
+            if not independent_views:
+                prefix = ''
+                if not context_first:
+                    prefix = ('修正が必要な点があります。\n\n' if findings else
+                              '判断が必要な点が残っています。\n\n' if decisions else '')
+                recommendation = ('暫定案：' if any(d.get('before_recommendation') is True for d in decisions)
+                                  else '推奨：')
+                delivery['summary'] = prefix + recommendation + text(result['choice']) + '\n\n' + text(result['reason'])
         else:
             delivery = result["delivery"]
         decisions = delivery["decisions"]
@@ -575,7 +561,14 @@ def render(receipt_file, assessment_file, discovery_file=None, advice_file=None)
         if approach_decisions:
             body.append("#### 判断ツリー")
             body.extend(decision_body(entry) for entry in approach_decisions)
-        body.append(text(delivery["summary"]))
+        if independent_views:
+            body.extend([
+                '#### レビュアーの見解',
+                '**Codexの見解**\n\n' + text(result['initial_view']),
+                '**Claudeの見解**\n\n' + text(advisor_change['summary']),
+            ])
+        else:
+            body.append(text(delivery["summary"]))
         if sections is not None:
             for field, heading in (("cause", "変更の背景"), ("approach", "PRの修正方式"),
                                    ("remaining", "それでも残る問題")):
@@ -583,7 +576,7 @@ def render(receipt_file, assessment_file, discovery_file=None, advice_file=None)
                     body.extend(["#### " + heading, text(sections[field])])
         if result["findings"] and context_first:
             body.append("#### 修正する点")
-        elif not context_first:
+        elif not context_first and (result["findings"] or not independent_views):
             body.append("修正が必要な点：" + str(len(result["findings"])) + "件。")
         for finding in result["findings"]:
             body += [text(finding["comment"]) + "\n\n場所：" + text(finding["location"])]
@@ -593,10 +586,14 @@ def render(receipt_file, assessment_file, discovery_file=None, advice_file=None)
             else:
                 body.append("判断・確認してほしい点：" + str(len(later_decisions)) + "件。")
             body.extend(decision_body(entry) for entry in later_decisions)
-        elif not approach_decisions and not context_first:
+        elif not approach_decisions and not context_first and not independent_views:
             body.append("判断・確認してほしい点：ありません。")
-        material = any(o["material"] for oid, o in objections.items() if o["change"] == key)
-        if material:
+        if advisor_change is not None and not independent_views:
+            body.append('#### レビュアーの見解')
+            body.append('**Claudeの見解**\n\n' + text(advisor_change['summary']))
+        if advisor_change is None and any(
+            o["material"] for o in objections.values() if o["change"] == key
+        ):
             body.append("Claudeの評価と採否：" + text(delivery["claude_summary"]))
         body.append("検証上の限界：" + text(result["verification"]))
     rendered = "\n\n".join(body)
