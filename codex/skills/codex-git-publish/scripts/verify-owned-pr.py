@@ -5,9 +5,9 @@ import argparse
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 from urllib.parse import quote
-
 
 PR_URL = re.compile(r"https://([a-zA-Z0-9][a-zA-Z0-9.-]*)/([\w.-]+/[\w.-]+)/pull/([1-9][0-9]*)", re.ASCII)
 GH_READONLY = str(Path.home() / ".local/bin/gh-readonly")
@@ -28,7 +28,7 @@ def github(host, endpoint, label):
     return json.loads(read([GH_READONLY, "api", "--hostname", host, endpoint], label))
 
 
-def verify(pr_url, remote, account):
+def verify(pr_url, remote, account, *, track=False):
     match = PR_URL.fullmatch(pr_url)
     if not match or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*", remote):
         raise Ineligible("Specify a GitHub PR URL and a named Git remote")
@@ -75,7 +75,15 @@ def verify(pr_url, remote, account):
         raise Ineligible("Unable to confirm an unprotected PR head branch")
     if head_branch["commit"]["sha"] != head["sha"]:
         raise Ineligible("The PR head and branch tip differ")
-    return {"pr": pr_url, "author": viewer["login"], "remote": remote, "branch": branch, "sha": head["sha"]}
+    verified = {"pr": pr_url, "author": viewer["login"], "remote": remote, "branch": branch, "sha": head["sha"]}
+    if track:
+        try:
+            from pr_body_followup import record_verified
+
+            record_verified({**verified, "push_url": push_urls, "head_repo_id": head_repo["id"]}, viewer["id"])
+        except (OSError, ValueError, KeyError, ImportError, subprocess.TimeoutExpired):
+            print("Could not record PR body follow-up for this verified head.", file=sys.stderr)
+    return verified
 
 
 def main():
@@ -85,7 +93,7 @@ def main():
     parser.add_argument("account", help="Personal GitHub login from the user's standing authorization")
     args = parser.parse_args()
     try:
-        result = verify(args.pr_url, args.remote, args.account)
+        result = verify(args.pr_url, args.remote, args.account, track=True)
     except Ineligible as exc:
         parser.exit(1, f"{exc}\n")
     except (KeyError, TypeError, ValueError, OSError):

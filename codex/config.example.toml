@@ -83,6 +83,14 @@ matcher = "^(Bash|apply_patch)$"
 type = "command"
 command = "/usr/bin/python3 /absolute/path/to/hooks/codex/runtime-contract-context.py"
 
+# Optional post-push completion check for verified owned PRs with a separate
+# PR-body opt-in. Review and trust this Stop definition in Codex /hooks.
+[[hooks.Stop]]
+
+[[hooks.Stop.hooks]]
+type = "command"
+command = "/usr/bin/python3 /absolute/path/to/codex-git-publish/scripts/pr_body_followup.py hook"
+
 # Run Git, cloud CLI, and local shell safety checks through one hook process.
 [[hooks.PreToolUse]]
 matcher = "^Bash$"

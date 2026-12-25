@@ -155,6 +155,21 @@ case "$1" in
           ;;
       esac
     done
+    followup="$HOME/.codex/skills/codex-git-publish/scripts/pr_body_followup.py"
+    if [[ -n "${CODEX_THREAD_ID:-}" && -f "$HOME/.codex/pr-body-followup.json" && -f "$followup" ]] &&
+       candidate=$(python3 "$followup" push-candidate "$@"); then
+      if pushed=$(git push --porcelain "$@"); then
+        print -r -- "$pushed"
+        if ! print -r -- "$pushed" | python3 "$followup" record-push "$candidate"; then
+          print -u2 "Push succeeded. Could not record the pending PR body review."
+        fi
+        exit 0
+      else
+        status_code=$?
+        print -r -- "$pushed"
+        exit "$status_code"
+      fi
+    fi
     exec git push "$@"
     ;;
   *)
