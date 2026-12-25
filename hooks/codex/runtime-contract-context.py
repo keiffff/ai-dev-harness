@@ -200,10 +200,12 @@ def main() -> None:
     if contract is None:
         return
     text, digest = contract
-    external_skills = project_skills_context(payload.get('cwd'), payload.get('prompt') or '')
+    glossary_reference, external_skills = project_skills_context(payload.get('cwd'), payload.get('prompt') or '')
+    # The Codex hook preview can omit the middle of a long payload.
+    glossary_prefix = glossary_reference + '\n\n' if glossary_reference else ''
     if external_skills:
         text += '\n\n' + external_skills
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256((glossary_prefix + text).encode("utf-8")).hexdigest()
     source = ''
     if event in {"SessionStart", "SubagentStart"}:
         try:
@@ -214,7 +216,7 @@ def main() -> None:
     note = read_task_note(state_dir, session_id)
     if note:
         text += task_context(note, session_id)
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256((glossary_prefix + text).encode("utf-8")).hexdigest()
     state = state_path(state_dir, session_id)
     force = event == 'SubagentStart' or event == "SessionStart" and payload.get("source") in {
         "startup",
@@ -230,7 +232,7 @@ def main() -> None:
         "hookSpecificOutput": {
             "hookEventName": event,
             "additionalContext": (
-                source + f"Current runtime contract ({digest[:12]}):\n{text}"
+                glossary_prefix + source + f"Current runtime contract ({digest[:12]}):\n{text}"
             ),
         }
     }

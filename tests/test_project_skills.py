@@ -42,7 +42,10 @@ class ProjectSkillsTests(unittest.TestCase):
         with patch.dict(os.environ, {'CODEX_PROJECT_SKILLS_REGISTRY': str(self.registry)}):
             with patch.object(skills, 'common_directory', return_value='/git/a'):
                 self.assertEqual(skills.terminology_paths(self.root), term_files[:1])
-                runtime = skills.render_context(str(self.root))
+                glossary, runtime = skills.render_context(str(self.root))
+                self.assertIn(str(term_files[0]), glossary)
+                self.assertNotIn(str(term_files[1]), glossary)
+                self.assertIn('Project A', glossary)
                 self.assertIn('Project A', runtime)
                 self.assertNotIn('Project B', runtime)
             with (patch.object(skills, 'common_directory', return_value=None),
@@ -104,9 +107,10 @@ class ProjectSkillsTests(unittest.TestCase):
     def test_context_replaces_prior_index_after_checkout_switch(self):
         with patch.dict(os.environ, {'CODEX_PROJECT_SKILLS_REGISTRY': str(self.registry)}):
             with patch.object(skills, 'common_directory', return_value='/git/a'):
-                first = skills.render_context(str(self.root))
+                _, first = skills.render_context(str(self.root))
             with patch.object(skills, 'common_directory', return_value='/git/unregistered'):
-                second = skills.render_context(str(self.root))
+                glossary, second = skills.render_context(str(self.root))
+        self.assertEqual(glossary, '')
         self.assertIn('verify-a', first)
         self.assertIn('try the registered sign-in procedure', first)
         self.assertIn('"skills": []', second)
@@ -116,7 +120,8 @@ class ProjectSkillsTests(unittest.TestCase):
     def test_unavailable_index_does_not_reuse_other_project(self):
         self.registry.write_text('not-json')
         with patch.dict(os.environ, {'CODEX_PROJECT_SKILLS_REGISTRY': str(self.registry)}):
-            context = skills.render_context(str(self.root))
+            glossary, context = skills.render_context(str(self.root))
+        self.assertEqual(glossary, '')
         self.assertIn('unavailable', context)
         self.assertNotIn('verify-a', context)
         self.assertNotIn('verify-b', context)
@@ -178,6 +183,11 @@ class ProjectSkillsTests(unittest.TestCase):
         compact = run('SessionStart', source='compact')
         for result in [first, compact]:
             context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+            glossary, _, rest = context.partition('\n\n')
+            self.assertNotIn('review-terminology', context)
+            self.assertIn('read these files before drafting', glossary)
+            self.assertIn(str(self.a.with_name('terms.md').resolve()), glossary)
+            self.assertIn('Current runtime contract', rest)
             self.assertIn('verify-a', context)
             self.assertIn('Use the configured product term.', context)
             self.assertNotIn('PRIVATE BODY', context)

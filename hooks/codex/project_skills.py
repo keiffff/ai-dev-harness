@@ -154,19 +154,36 @@ def terminology_context(paths: list[Path]) -> str:
             '\n\n'.join(path.read_text(encoding='utf-8').strip() for path in paths))
 
 
-def render_context(cwd: str | None, request: str = '') -> str:
+def render_context(cwd: str | None, request: str = '') -> tuple[str, str]:
+    """Return the glossary reference and the detailed project context."""
     if not cwd:
-        return ''
+        return '', ''
     try:
         index = skill_index(Path(cwd))
-        terminology = ''
+        paths = []
         if TERMINOLOGY_SNAPSHOT not in os.environ:
             paths = (terminology_paths(Path(cwd), request) if REQUEST_REPOSITORY.search(request)
                      else registered_references(index['skills'], 'writing_terminology'))
-            terminology = terminology_context(paths)
+        terminology = terminology_context(paths)
+        intros = []
+        for path in paths:
+            blocks = path.read_text(encoding='utf-8').strip().split('\n\n')
+            first = next((block for block in blocks if block.strip() and not block.startswith('#')), '')
+            if first and len(first) <= 500 and not first.startswith(('|', '<!--')):
+                intros.append(first)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f'External project skill index unavailable: {error}', file=sys.stderr)
-        return 'External project skills for this checkout are unavailable; earlier checkout indexes do not apply.'
+        return '', 'External project skills for this checkout are unavailable; earlier checkout indexes do not apply.'
+    glossary_reference = ''
+    if paths:
+        glossary_reference = (
+            'Use the registered project glossary when writing product terms in chat answers, reports and shared text. '
+            'This guidance supersedes earlier glossary-specific delivery procedures. '
+            'If the relevant entries are missing from the visible context, read these files before drafting:\n'
+            + '\n'.join(f'- {path}' for path in paths)
+        )
+        if intros:
+            glossary_reference += '\n' + '\n'.join(intros)
     guidance = ''
     if index['skills']:
         guidance = (
@@ -175,7 +192,7 @@ def render_context(cwd: str | None, request: str = '') -> str:
             'before asking the user to sign in or handing over the browser for authentication. '
             'If a step needs the user, explain the specific step and why.'
         )
-    return (
+    return glossary_reference, (
         'External project skills for the current checkout (replaces any earlier checkout index). '
         'Other projects are not included:\n'
         + json.dumps(index, ensure_ascii=False) + guidance + ('\n\n' + terminology if terminology else '')
