@@ -194,6 +194,41 @@ class ProjectSkillsTests(unittest.TestCase):
             self.assertNotIn('verify-b', context)
         self.assertEqual(repeated.stdout, '')
 
+    def test_create_wrapper_checks_the_current_project_before_running_git(self):
+        project = self.root / 'project'
+        project.mkdir()
+        self.a.write_text(self.a.read_text().replace(
+            '---\nPRIVATE BODY', 'metadata:\n  git_branch_name_policy: branch.json\n---\nPRIVATE BODY'))
+        self.a.with_name('branch.json').write_text(json.dumps({'max_length': 8, 'ignored_characters': '-/.'}))
+        tools = self.root / 'bin'
+        tools.mkdir()
+        git = tools / 'git'
+        git.write_text('#!/bin/sh\nif [ "$1" = "-C" ]; then\n  printf "%s\\n" /git/a\nelse\n  printf "%s\\n" "$@"\nfi\n')
+        git.chmod(0o700)
+        destination = self.root / '.codex/hooks/project_skills.py'
+        destination.parent.mkdir(parents=True)
+        destination.symlink_to(HOOK_DIR / 'project_skills.py')
+        env = dict(os.environ, HOME=str(self.root), PATH=str(tools) + os.pathsep + os.environ['PATH'],
+                   CODEX_PROJECT_SKILLS_REGISTRY=str(self.registry))
+        wrapper = ROOT / 'wrappers/bin/git-user-approved.example'
+
+        def run(*args):
+            return subprocess.run(['/bin/zsh', str(wrapper), 'switch', '--confirm-user-requested', *args],
+                                  cwd=project, env=env, text=True, capture_output=True)
+
+        valid = run('--create', 'fix/s.h-ort', 'origin/trunk')
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        self.assertEqual(valid.stdout.splitlines(), ['switch', '--create', 'fix/s.h-ort', 'origin/trunk'])
+        invalid = run('-c', 'fix/s.h-orts')
+        self.assertEqual(invalid.returncode, 1)
+        self.assertIn('The project limit is 8', invalid.stderr)
+        self.assertEqual(invalid.stdout, '')
+        existing = run('fix/s.h-orts')
+        self.assertEqual(existing.stdout.splitlines(), ['switch', 'fix/s.h-orts'])
+        self.registry.write_text('{}')
+        unregistered = run('-c', 'fix/s.h-orts')
+        self.assertEqual(unregistered.stdout.splitlines(), ['switch', '-c', 'fix/s.h-orts'])
+
 
 if __name__ == '__main__':
     unittest.main()

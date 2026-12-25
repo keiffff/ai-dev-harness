@@ -154,6 +154,23 @@ def terminology_context(paths: list[Path]) -> str:
             '\n\n'.join(path.read_text(encoding='utf-8').strip() for path in paths))
 
 
+def check_branch_name(cwd: Path, branch: str, registry: Path | None = None) -> None:
+    policies = registered_references(skill_index(cwd, registry)['skills'], 'git_branch_name_policy')
+    for path in policies:
+        policy = json.loads(path.read_text(encoding='utf-8'))
+        if (not isinstance(policy, dict) or policy.keys() != {'max_length', 'ignored_characters'}
+                or type(policy['max_length']) is not int or policy['max_length'] < 1
+                or not isinstance(policy['ignored_characters'], str)):
+            raise ValueError(f'Invalid Git branch name policy: {path}')
+        length = len(branch.translate(str.maketrans('', '', policy['ignored_characters'])))
+        if length > policy['max_length']:
+            raise ValueError(
+                f'Branch {branch!r} has {length} characters after excluding '
+                f'{policy["ignored_characters"]!r}. The project limit is {policy["max_length"]}. '
+                f'Choose a shorter name. Policy: {path}'
+            )
+
+
 def render_context(cwd: str | None, request: str = '') -> tuple[str, str]:
     """Return the glossary reference and the detailed project context."""
     if not cwd:
@@ -201,14 +218,19 @@ def render_context(cwd: str | None, request: str = '') -> tuple[str, str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['list', 'read', 'register'])
+    parser.add_argument('action', choices=['list', 'read', 'register', 'check-branch'])
     parser.add_argument('--cwd', type=Path, default=Path.cwd())
     parser.add_argument('--registry', type=Path)
     parser.add_argument('--skill')
     parser.add_argument('--skill-file', type=Path, action='append')
+    parser.add_argument('--branch')
     args = parser.parse_args()
     try:
-        if args.action == 'read':
+        if args.action == 'check-branch':
+            if not args.branch:
+                parser.error('check-branch requires --branch')
+            check_branch_name(args.cwd, args.branch, args.registry)
+        elif args.action == 'read':
             if not args.skill:
                 parser.error('read requires --skill')
             print(read_skill(args.cwd, args.skill, args.registry), end='')

@@ -411,6 +411,8 @@ class WrapperTests(unittest.TestCase):
                 aws_reference_fixture(Path(tmp))
             if fake_name == GH:
                 env['CODEX_CI_EVENTS_HOME'] = tmp
+            if fake_name == 'git':
+                env['CODEX_PROJECT_SKILLS_REGISTRY'] = str(Path(tmp) / 'no-project-skills.json')
             return subprocess.run([str(script), *args], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, check=False)
 
     def test_aws_readonly_classifies_reads_and_blocks_secret_retrieval(self):
