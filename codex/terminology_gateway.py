@@ -185,6 +185,10 @@ class Gateway(BaseHTTPRequestHandler):
             return self.error(403, 'local_only', 'Use the configured local gateway address.')
         if not self.headers.get('Authorization', '').startswith('Bearer '):
             return self.error(401, 'authentication_required', 'Sign in to Codex with ChatGPT.')
+        # These client routes are published by OpenAI in the Codex source:
+        # https://github.com/openai/codex/blob/main/codex-rs/codex-api/src/endpoint/responses.rs
+        # https://github.com/openai/codex/blob/main/codex-rs/codex-api/src/endpoint/models.rs
+        # https://github.com/openai/codex/blob/rust-v0.126.0/codex-rs/codex-api/src/endpoint/compact.rs
         routes = {('POST', ROOT+'/responses'), ('GET', ROOT+'/models'), ('POST', ROOT+'/responses/compact')}
         if (method, url.path) not in routes or url.fragment:
             return self.error(404, 'unknown_route', 'This route is not supported by the gateway.')
