@@ -608,9 +608,10 @@ class WrapperTests(unittest.TestCase):
                        CI_TEST_CALLS=str(root/'calls'), CI_TEST_BIND=str(root/'binding'))
             env.pop('ORCA_STRUCTURED_SESSION', None)
             env.pop('ORCA_AGENT_SESSION_ID', None)
+            create = [str(script), '--confirm-user-requested', 'pr', 'create', '--no-default-assignee']
             for exit_code in ('0', '1'):
                 env['CI_TEST_EXIT'] = exit_code
-                result = subprocess.run([str(script),'--confirm-user-requested','pr','create'],
+                result = subprocess.run(create,
                                         env=env,cwd=root,text=True,capture_output=True)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(result.stdout,'https://github.com/example/project/pull/7\n')
@@ -621,7 +622,7 @@ class WrapperTests(unittest.TestCase):
             env.update(CI_TEST_EXIT='0', ORCA_STRUCTURED_SESSION='1')
             for session in ('fixture-orca-session', ''):
                 env['ORCA_AGENT_SESSION_ID'] = session
-                result = subprocess.run([str(script),'--confirm-user-requested','pr','create'],
+                result = subprocess.run(create,
                                         env=env,cwd=root,text=True,capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 args = json.loads((root/'binding').read_text())

@@ -15,6 +15,25 @@ fi
 # API supports requested PR/issue operations missing from the CLI command families.
 # Do not maintain per-endpoint, subcommand or field allowlists here.
 # Codex owns matching the requested operation and target to the latest user request.
+assignee_script="$HOME/.codex/skills/codex-git-publish/scripts/create-assignee.py"
+assignee_login=""
+if [[ ( "$1" == pr || "$1" == issue ) && ( "$2" == create || "$2" == new ) ]]; then
+  if [[ "${3:-}" == --no-default-assignee ]]; then
+    set -- "$1" "$2" "${@[4,-1]}"
+  elif [[ -f "$assignee_script" && -f "$HOME/.codex/github-create-assignee.json" ]]; then
+    if ! assignee_plan=$(/usr/bin/python3 "$assignee_script" plan "${@[3,-1]}"); then
+      print -u2 "GitHub creation was not attempted because the configured self-assignment could not be verified."
+      exit 2
+    fi
+    if [[ -n "$assignee_plan" ]]; then
+      assignee_login="${assignee_plan#* }"
+      if [[ "$assignee_plan" == 'default '* ]]; then
+        set -- "$1" "$2" --assignee @me "${@[3,-1]}"
+      fi
+    fi
+  fi
+fi
+
 # Opt-in CI routing records the chat that actually created this PR. Failure to
 # register must not hide a successful GitHub write or repeat PR creation.
 ci_events_script="${CODEX_CI_EVENTS_SCRIPT:-$HOME/.codex/ci-events/bridge.py}"
@@ -33,11 +52,26 @@ if [[ "$1" == pr && "$2" == merge && -f "${CODEX_CI_EVENTS_HOME:-$HOME/.codex/ci
   fi
   exec gh pr merge "$@"
 fi
+bind_ci=false
 if [[ "${1:-}" == "pr" && "${2:-}" == "create" && -f "$ci_events_script" &&
       ( -n "${ORCA_STRUCTURED_SESSION:-}" || -n "${ORCA_AGENT_SESSION_ID:-}" ||
         ( -z "${CLAUDECODE:-}" && -n "${CODEX_THREAD_ID:-}" ) ) ]]; then
-  pr_output=$(gh "$@")
-  print -r -- "$pr_output"
+  bind_ci=true
+fi
+if [[ "$bind_ci" == true || -n "$assignee_login" ]]; then
+  create_status=0
+  pr_output=$(gh "$@") || create_status=$?
+  if [[ -n "$pr_output" ]]; then
+    print -r -- "$pr_output"
+  fi
+  if (( create_status != 0 )); then
+    if [[ -n "$pr_output" ]]; then
+      print -u2 "GitHub returned an error after producing output. Check whether the item exists before retrying."
+    fi
+    exit "$create_status"
+  fi
+fi
+if [[ "$bind_ci" == true ]]; then
   pr_url=$(print -r -- "$pr_output" | /usr/bin/python3 -c 'import re,sys; matches=re.findall(r"https://github.com/[\w.-]+/[\w.-]+/pull/\d+",sys.stdin.read()); print(matches[-1] if matches else "")')
   if [[ -n "$pr_url" ]]; then
     binding_args=()
@@ -50,6 +84,12 @@ if [[ "${1:-}" == "pr" && "${2:-}" == "create" && -f "$ci_events_script" &&
       print -u2 "PR was created, but CI chat routing was not registered. Bind this existing PR; do not create it again."
     fi
   fi
+fi
+if [[ -n "$assignee_login" ]] && ! print -r -- "$pr_output" | /usr/bin/python3 "$assignee_script" verify "$1" "$assignee_login"; then
+  print -u2 "GitHub creation succeeded, but self-assignment could not be verified. Use the returned URL. Do not create it again."
+  exit 3
+fi
+if [[ "$bind_ci" == true || -n "$assignee_login" ]]; then
   exit 0
 fi
 exec gh "$@"
