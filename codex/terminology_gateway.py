@@ -13,6 +13,8 @@ import sys
 from urllib.parse import urlsplit
 
 
+# OpenAI's public Codex source declares this default host and path as CHATGPT_CODEX_BASE_URL.
+# https://github.com/openai/codex/blob/main/codex-rs/model-provider-info/src/lib.rs
 UPSTREAM = 'chatgpt.com'
 ROOT = '/backend-api/codex'
 GLOSSARY = (Path(__file__).resolve().parent / 'skills/claude-writing/references/japanese-technical-prose.md')
