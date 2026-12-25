@@ -1,4 +1,4 @@
 interface:
   display_name: "Codex Incremental Implementation"
-  short_description: "Implement in small verified slices without auto Git"
-  default_prompt: "Use $codex-incremental-implementation to implement this change in focused slices."
+  short_description: "Complete and verify a multi-file change"
+  default_prompt: "Use $codex-incremental-implementation to deliver this change, preserve existing behavior outside its scope, and verify the result against its acceptance criteria. Fix in-scope failures and recheck before reporting completion."
