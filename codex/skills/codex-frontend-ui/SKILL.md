@@ -1,6 +1,6 @@
 ---
 name: codex-frontend-ui
-description: Build or review UI using existing design constraints, concrete visual preferences and proportionate visual verification.
+description: Build or review UI, verify its behavior, and capture or arrange real UI screenshots and recordings as evidence.
 ---
 
 # Codex Frontend UI
@@ -12,6 +12,12 @@ For existing product UI, start from the running product or the production compon
 Implement only UI changes the user explicitly specified or approved. This includes additions, replacements, removals and changes to copy, visual treatment, placement, visibility, interactions and on-screen behavior, even when the effect comes from server or shared logic. Restore documented behavior when that restoration is the specific UI change requested. Preserve other UI outcomes. A general implementation or repair request leaves UI decisions with the user.
 
 When fulfilling a request requires an unapproved UI change, gather read-only evidence of the existing behavior and why the change is necessary. Get Claude's advice through `claude-strategic-review` using the original request, existing behavior and relevant evidence. Bring the concrete change and reason to the user for a decision. Begin the UI edit after explicit approval. If Claude's advice is unavailable, report the blocker and keep that UI change pending. Continue authorized work that can proceed independently.
+
+## Screenshot Evidence Delivery
+
+Use [the capture compositor](references/screenshot-evidence.md) when the requested deliverable is a screenshot arrangement, an image-only preview, or a guide that shows an operation through real captures. When rearranging an existing HTML gallery or improving its resolution, give the compositor that HTML as `gallery` and map the original image references to the full-resolution captures. The gallery importer derives only the individual captures and their order. Use the resulting PNG as the deliverable. A title or caption written by an earlier assistant needs separate user approval to appear in a new image. Use explanatory prose in the conversation as source material for choosing the captures, marks, and short labels.
+
+Give the compositor all the panels for each final PNG in one recipe. Use `captures` for a layout or resolution change. Use `steps` to turn an explanation of a recorded screen operation into an image, or to add requested click and drag annotations. Use each panel's short `label` for the observed state or action and `measurement` for a numeric before-and-after value. Put full reasons and procedural prose in the accompanying message. Reserve a separately authored illustration for requests that specify a schematic, a report layout, or explanatory paragraphs inside the image. After inspecting the PNGs, run the compositor's `--deliver` check on exactly the files you intend to attach and use its verified links. If it rejects a PNG, rebuild the complete PNG with the compositor and verify it again.
 
 ## Design And Review Criteria
 
